@@ -210,6 +210,35 @@ function QuestionCard({ message, part }: { message: ChatMessage; part: QuestionP
   );
 }
 
+function ExecutionPlanNotice({ message }: { message: ChatMessage }) {
+  const { toast } = useApp();
+  const [busy, setBusy] = useState(false);
+
+  const start = async () => {
+    if (!message.executionId) return;
+    setBusy(true);
+    try {
+      await api.runExecution(message.executionId);
+      toast("Execution started. Track progress in Workforce operations.");
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Couldn't start the execution.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="w-full max-w-[min(680px,92%)] rounded-2xl bg-accent-soft p-4 ring-1 ring-accent/25">
+      <Markdown text={message.parts.map((part) => part.kind === "text" ? part.text : "").join("\n")} />
+      {message.executionId && (
+        <Button className="mt-3" size="sm" variant="primary" disabled={busy} onClick={() => void start()}>
+          {busy ? "Starting…" : "Start this plan"}
+        </Button>
+      )}
+    </div>
+  );
+}
+
 function Reasoning({ text, live }: { text: string; live: boolean }) {
   return (
     <details className="group text-[13.5px] text-mute">
@@ -241,6 +270,8 @@ function routeLabel(message: ChatMessage): string | null {
 }
 
 export function MessageItem({ message, bot, showAuthor }: { message: ChatMessage; bot?: Bot; showAuthor: boolean }) {
+  if (message.role === "notice") return <ExecutionPlanNotice message={message} />;
+
   if (message.role === "user") {
     const text = message.parts.map((p) => (p.kind === "text" ? p.text : "")).join("");
     return (

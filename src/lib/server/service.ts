@@ -14,6 +14,9 @@ import { messagePreview } from "@/lib/shared/preview";
 import { roomConversationId, runRoom } from "./rooms";
 import { seedSkills } from "./skills";
 import { startWorkflowScheduler } from "./workflows";
+import { recoverInterruptedExecutions } from "./execution";
+import { planAndExecute } from "./chief-of-staff";
+import { isComplexExecutionRequest } from "./execution-policy";
 
 export { InputError };
 
@@ -26,6 +29,7 @@ export function boot(): Promise<void> {
     await sweepInterrupted();
     await seed();
     await seedSkills();
+    await recoverInterruptedExecutions();
     startWorkflowScheduler();
   })();
   return g.__opencrewbotBoot;
@@ -264,6 +268,42 @@ export async function sendMessage(conversationId: ConversationId, text: string):
     status: "done",
     parts: [{ kind: "text", text: content }],
   };
+
+  if (isComplexExecutionRequest(content)) {
+    const { execution, tasks } = await planAndExecute({ instruction: content });
+    const bots = await store.listBots();
+    const botNames = new Map(bots.map((item) => [item.id, item.name]));
+    const taskTitles = new Map(tasks.map((task) => [task.key, task.title]));
+    const planText = [
+      `## Execution plan: ${execution.name}`,
+      `Execution ID: \`${execution.id}\``,
+      ...tasks.map((task, index) => {
+        const taskDependencies = task.dependencies ?? [];
+        const dependencies = taskDependencies.length
+          ? ` · Depends on: ${taskDependencies.map((key) => taskTitles.get(key) ?? key).join(", ")}`
+          : "";
+        return `${index + 1}. **${task.title}** — ${botNames.get(task.assignedBotId) ?? task.assignedBotId}${dependencies}`;
+      }),
+      "",
+      "The plan is waiting for you to start it. Agent tool approvals will follow each agent's configured policy.",
+    ].join("\n");
+    const notice: ChatMessage = {
+      id: randomUUID(),
+      conversationId,
+      role: "notice",
+      executionId: execution.id,
+      createdAt: new Date().toISOString(),
+      status: "done",
+      parts: [{ kind: "text", text: planText }],
+    };
+    await store.saveMessage(message);
+    await store.saveMessage(notice);
+    await store.markRead(conversationId);
+    publish({ type: "message", message });
+    publish({ type: "message", message: notice });
+    return message;
+  }
+
   await store.saveMessage(message);
   await store.markRead(conversationId);
   publish({ type: "message", message });

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { nextCronRun, validateCron } from "../src/lib/server/cron.ts";
-import { identifyRelevantSkills, isChallengeContent, mayAutoApprove, parseReviewFindings, readyTasks, recoverInterruptedTask, retryWithFallback } from "../src/lib/server/execution-policy.ts";
+import { identifyRelevantSkills, isChallengeContent, isComplexExecutionRequest, mayAutoApprove, parseReviewFindings, readyTasks, recoverInterruptedTask, retryWithFallback, upsertExecutionApproval } from "../src/lib/server/execution-policy.ts";
 
 test("cron parser computes the next UTC run and rejects invalid expressions", () => {
   const from = new Date("2026-11-21T17:13:30.000Z");
@@ -45,6 +45,21 @@ test("interrupted tasks are reopened with a bounded retry count", () => {
     error: "Recovered after an interrupted server process.",
   });
   assert.equal(recoverInterruptedTask({ status: "completed", attempts: 1, maxAttempts: 3 }), null);
+});
+
+test("complex chat requests are planned while simple questions stay in chat", () => {
+  assert.equal(isComplexExecutionRequest("What time is it in Tokyo?"), false);
+  assert.equal(isComplexExecutionRequest("Research three competitors and draft a comparison with recommendations."), true);
+  assert.equal(isComplexExecutionRequest("First audit the API, then implement the fix, and finally test it."), true);
+  assert.equal(isComplexExecutionRequest("Please complete:\n1. Review the design\n2. Write the implementation"), true);
+});
+
+test("execution approval snapshots are updated by request ID", () => {
+  const pending = { id: "approval-1", status: "pending" };
+  assert.deepEqual(upsertExecutionApproval(undefined, pending), [pending]);
+  assert.deepEqual(upsertExecutionApproval([pending], { ...pending, status: "approved" }), [
+    { ...pending, status: "approved" },
+  ]);
 });
 
 test("dependency-ready tasks can run in parallel", () => {

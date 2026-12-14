@@ -99,6 +99,7 @@ export interface ChatMessage {
   conversationId: ConversationId;
   role: "user" | "bot" | "notice";
   botId?: string;
+  executionId?: string;
   createdAt: string;
   status: MessageStatus;
   parts: Part[];
@@ -192,6 +193,8 @@ export interface ExecutionTask {
   status: ExecutionTaskStatus;
   attempts: number;
   maxAttempts: number;
+  approvalPolicy: ApprovalMode;
+  approvals: ExecutionApproval[];
   output?: string;
   error?: string;
   startedAt?: string;
@@ -240,6 +243,15 @@ export interface MemoryRecord {
 }
 
 export type ApprovalStatus = "pending" | "approved" | "rejected" | "cancelled" | "expired";
+
+export interface ExecutionApproval {
+  id: string;
+  toolName: string;
+  action: string;
+  status: ApprovalStatus;
+  requestedAt: string;
+  resolvedAt?: string;
+}
 
 export interface ApprovalRequest {
   id: string;

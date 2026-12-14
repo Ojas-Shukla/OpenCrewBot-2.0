@@ -223,6 +223,7 @@ export function runningBots(conversationId: ConversationId): string[] {
 class TurnFolder {
   readonly message: ChatMessage;
   private bot: Bot;
+  private execution?: { runId: string; taskId: string };
   private textPart = new Map<string, number>();
   private reasoningPart = new Map<string, number>();
   private toolPart = new Map<string, number>();
@@ -232,8 +233,9 @@ class TurnFolder {
   readonly done = new Promise<ChatMessage>((r) => (this.resolveDone = r));
   finished = false;
 
-  constructor(conversationId: ConversationId, bot: Bot, route?: RouteNote) {
+  constructor(conversationId: ConversationId, bot: Bot, route?: RouteNote, execution?: { runId: string; taskId: string }) {
     this.bot = bot;
+    this.execution = execution;
     this.message = {
       id: randomUUID(),
       conversationId,
@@ -308,6 +310,8 @@ class TurnFolder {
           const approval = await createApprovalRequest({
             botId: this.bot.id,
             conversationId: this.message.conversationId,
+            runId: this.execution?.runId,
+            taskId: this.execution?.taskId,
             toolName: event.toolName,
             toolCallId: event.toolCallId,
             action: part!.label,
@@ -418,6 +422,7 @@ export interface TurnRequest {
   /** What the bot receives: the person's words, or a room's catch-up text. */
   content: string;
   route?: RouteNote;
+  execution?: { runId: string; taskId: string };
 }
 
 /** Queue one turn for one bot in one conversation and resolve with its reply,
@@ -436,7 +441,7 @@ export function runTurn(request: TurnRequest): Promise<ChatMessage | null> {
   return next;
 }
 
-async function executeTurn({ bot, conversationId, content, route }: TurnRequest): Promise<ChatMessage> {
+async function executeTurn({ bot, conversationId, content, route, execution }: TurnRequest): Promise<ChatMessage> {
   const stored = await getBot(bot.id);
   const latest = stored ? { ...stored, model: bot.model !== stored.model ? bot.model : stored.model } : bot;
 
@@ -468,7 +473,7 @@ async function executeTurn({ bot, conversationId, content, route }: TurnRequest)
   }
 
   const k = key(conversationId, latest.id);
-  const folder = new TurnFolder(conversationId, latest, route);
+  const folder = new TurnFolder(conversationId, latest, route, execution);
   setRunning(conversationId, latest.id, true);
   state.folders.set(k, folder);
   await saveMessage(folder.message);

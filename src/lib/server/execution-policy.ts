@@ -4,6 +4,34 @@ export interface RetryResult<T> {
   error?: string;
 }
 
+export function isComplexExecutionRequest(text: string): boolean {
+  const content = text.trim();
+  if (!content) return false;
+
+  if (
+    /\b(?:plan|planning|delegate|delegation|coordinate|orchestrate|workflow|workforce|multi[- ]step|step[- ]by[- ]step)\b/i.test(content) ||
+    /\b(?:first.{0,160}\bthen|then.{0,160}\bfinally|after that|next,? (?:then|finally))\b/i.test(content)
+  ) {
+    return true;
+  }
+
+  const listItems = content.split(/\r?\n/).filter((line) => /^\s*(?:\d+[.)]|[-*•])\s+\S/.test(line));
+  if (listItems.length >= 2) return true;
+
+  const actions = content.match(/\b(?:analy[sz]e|audit|benchmark|build|calculate|compare|create|design|develop|draft|evaluate|implement|investigate|map|plan|prepare|research|review|summari[sz]e|test|write)\b/gi) ?? [];
+  return actions.length >= 2 && /\b(?:and|then|before|after|while|once)\b/i.test(content);
+}
+
+export function upsertExecutionApproval<T extends { id: string }>(
+  approvals: T[] | undefined,
+  approval: T,
+): T[] {
+  const current = approvals ?? [];
+  const index = current.findIndex((item) => item.id === approval.id);
+  if (index === -1) return [...current, approval];
+  return current.map((item, itemIndex) => itemIndex === index ? approval : item);
+}
+
 export async function retryWithFallback<T>(
   candidates: string[],
   maxAttempts: number,

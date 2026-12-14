@@ -64,7 +64,11 @@ function upsert(list: ChatMessage[], message: ChatMessage): ChatMessage[] {
 
 function touchSummary(state: AppState, message: ChatMessage, isNewReply: boolean): Record<ConversationId, ConversationSummary> {
   const prev = state.summaries[message.conversationId] ?? { id: message.conversationId, running: [], unread: 0 };
-  const author = message.role === "user" ? "You" : (state.bots.find((b) => b.id === message.botId)?.name ?? "Bot");
+  const author = message.role === "user"
+    ? "You"
+    : message.role === "notice"
+      ? "Workforce"
+      : (state.bots.find((b) => b.id === message.botId)?.name ?? "Bot");
   const unread = state.active === message.conversationId ? 0 : prev.unread + (isNewReply ? 1 : 0);
   const text = messagePreview(message);
   return {

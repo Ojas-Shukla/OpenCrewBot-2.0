@@ -8,6 +8,7 @@ import type {
   ChatMessage,
   ConversationId,
   ExecutionRun,
+  ExecutionApproval,
   ExecutionTask,
   MemoryRecord,
   Room,
@@ -16,6 +17,7 @@ import type {
   WorkflowTemplate,
   CollaborationRecord,
 } from "@/lib/shared/types";
+import { upsertExecutionApproval } from "./execution-policy";
 
 // Cached across hot reloads, together with the file it points at, so a
 // changed database path opens a fresh connection instead of reusing one
@@ -302,6 +304,11 @@ export async function listExecutionRuns(limit = 50): Promise<ExecutionRun[]> {
   return rows.rows.map((row) => JSON.parse(String(row.data)) as ExecutionRun);
 }
 
+export async function listRunningExecutionRuns(): Promise<ExecutionRun[]> {
+  const rows = await (await db()).execute({ sql: "SELECT data FROM execution_runs WHERE status = 'running' ORDER BY created_at" });
+  return rows.rows.map((row) => JSON.parse(String(row.data)) as ExecutionRun);
+}
+
 export async function saveExecutionTask(task: ExecutionTask): Promise<void> {
   await (await db()).execute({
     sql: "INSERT INTO execution_tasks (id, run_id, status, created_at, data) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET status = excluded.status, data = excluded.data",
@@ -361,9 +368,28 @@ export async function listMemoryRecords(scope?: string, ownerId?: string, limit 
 // ── approvals ──────────────────────────────────────────────────────────
 
 export async function saveApprovalRequest(request: ApprovalRequest): Promise<void> {
-  await (await db()).execute({
+  const client = await db();
+  await client.execute({
     sql: "INSERT INTO approval_requests (id, status, created_at, data) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET status = excluded.status, data = excluded.data",
     args: [request.id, request.status, request.createdAt, JSON.stringify(request)],
+  });
+  if (!request.taskId) return;
+  const rows = await client.execute({ sql: "SELECT data FROM execution_tasks WHERE id = ?", args: [request.taskId] });
+  if (!rows.rows[0]) return;
+
+  const task = JSON.parse(String(rows.rows[0].data)) as ExecutionTask;
+  const approval: ExecutionApproval = {
+    id: request.id,
+    toolName: request.toolName,
+    action: request.action,
+    status: request.status,
+    requestedAt: request.createdAt,
+    resolvedAt: request.resolvedAt,
+  };
+  task.approvals = upsertExecutionApproval(task.approvals, approval);
+  await client.execute({
+    sql: "UPDATE execution_tasks SET data = ? WHERE id = ?",
+    args: [JSON.stringify(task), task.id],
   });
 }
 

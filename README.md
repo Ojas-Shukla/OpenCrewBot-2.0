@@ -67,7 +67,7 @@ Room responses can run concurrently. The room records intermediate contributions
 
 ### Workforce operations
 
-The Chief of Staff asks a selected planner agent for a dependency-aware plan, validates task assignments and dependencies, and creates an execution. If the response cannot be used, it falls back to contributions from the configured specialist roster and a consolidation task. The execution engine runs ready tasks concurrently, tracks attempts and status, supports cancellation and retries, and recovers interrupted tasks.
+The Chief of Staff asks a selected planner agent for a dependency-aware plan, validates task assignments and dependencies, and creates an execution. Multi-step chat requests (planning/delegation language, ordered steps, multi-item lists, or multiple connected actions) also create a visible plan in the conversation; these plans wait for you to start them. If a planner response cannot be used, it falls back to contributions from the configured specialist roster and a consolidation task. The execution engine runs ready tasks concurrently, tracks attempts and status, records each task's approval policy and tool approvals, supports cancellation and retries, and resumes interrupted executions at server boot.
 
 Create workflow templates from task definitions, run them manually, or schedule them with five-field UTC cron expressions. Execution history, approvals, shared memory and workflow controls are available from the Operations panel.
 

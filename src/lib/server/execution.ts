@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { ExecutionRun, ExecutionTask, ExecutionTaskInput } from "@/lib/shared/types";
-import { getBot, getExecutionRun, listExecutionRuns, listExecutionTasks, saveExecutionRun, saveExecutionTask, writeAuditEvent } from "./db";
+import { getBot, getExecutionRun, listApprovalRequests, listExecutionRuns, listExecutionTasks, listRunningExecutionRuns, saveApprovalRequest, saveExecutionRun, saveExecutionTask, writeAuditEvent } from "./db";
 import { InputError } from "./errors";
 import { runTurn, stopConversation } from "./runtime";
 import { readSharedMemory } from "./memory-files";
@@ -53,9 +53,12 @@ export async function createExecution(input: { name: string; instruction: string
     dependencies: (task.dependencies ?? []).map((dependency) => idByKey.get(dependency.trim()) ?? dependency.trim()),
   }));
   assertAcyclic(normalized);
+  const approvalPolicies = new Map<string, ExecutionTask["approvalPolicy"]>();
   for (const task of normalized) {
     if (!task.title?.trim() || !task.description?.trim()) throw new InputError("Every task needs a title and description.");
-    if (!(await getBot(task.assignedBotId))) throw new InputError(`Assigned agent "${task.assignedBotId}" does not exist.`);
+    const assignedBot = await getBot(task.assignedBotId);
+    if (!assignedBot) throw new InputError(`Assigned agent "${task.assignedBotId}" does not exist.`);
+    approvalPolicies.set(task.assignedBotId, assignedBot.approval);
     if (task.maxAttempts !== undefined && (!Number.isInteger(task.maxAttempts) || task.maxAttempts < 1 || task.maxAttempts > 5)) {
       throw new InputError("maxAttempts must be an integer from 1 to 5.");
     }
@@ -66,20 +69,27 @@ export async function createExecution(input: { name: string; instruction: string
   }
 
   const runId = randomUUID();
-  const tasks: ExecutionTask[] = normalized.map((task) => ({
-    id: task.id,
-    runId,
-    title: task.title.trim(),
-    description: task.description.trim(),
-    assignedBotId: task.assignedBotId,
-    dependencies: task.dependencies ?? [],
-    status: "pending",
-    attempts: 0,
-    maxAttempts: task.maxAttempts ?? 2,
-    timeoutMs: task.timeoutMs,
-    model: task.model,
-    createdAt,
-  }));
+  const tasks: ExecutionTask[] = [];
+  for (const task of normalized) {
+    const approvalPolicy = approvalPolicies.get(task.assignedBotId);
+    if (!approvalPolicy) throw new InputError(`Assigned agent "${task.assignedBotId}" is unavailable.`);
+    tasks.push({
+      id: task.id,
+      runId,
+      title: task.title.trim(),
+      description: task.description.trim(),
+      assignedBotId: task.assignedBotId,
+      dependencies: task.dependencies ?? [],
+      status: "pending",
+      attempts: 0,
+      maxAttempts: task.maxAttempts ?? 2,
+      approvalPolicy,
+      approvals: [],
+      timeoutMs: task.timeoutMs,
+      model: task.model,
+      createdAt,
+    });
+  }
   const run: ExecutionRun = { id: runId, name, instruction, status: "planned", taskIds: tasks.map((task) => task.id), createdAt, projectId: input.projectId };
   await saveExecutionRun(run);
   for (const task of tasks) await saveExecutionTask(task);
@@ -96,6 +106,22 @@ export async function getExecution(id: string) {
 export async function executionHistory() {
   const runs = await listExecutionRuns();
   return Promise.all(runs.map(async (run) => ({ run, tasks: await listExecutionTasks(run.id) })));
+}
+
+export async function recoverInterruptedExecutions(): Promise<void> {
+  const runs = await listRunningExecutionRuns();
+  const pendingApprovals = await listApprovalRequests();
+  for (const run of runs) {
+    for (const approval of pendingApprovals.filter((item) => item.runId === run.id && item.status === "pending")) {
+      const resolvedAt = new Date().toISOString();
+      const cancelled = { ...approval, status: "cancelled" as const, resolvedAt };
+      await saveApprovalRequest(cancelled);
+      await audit("approval.cancelled", { ...cancelled, reason: "Execution recovered after a server restart." });
+    }
+    void executeExecution(run.id).catch((error) => {
+      console.error(`[execution-recovery:${run.id}]`, error);
+    });
+  }
 }
 
 export async function cancelExecution(id: string): Promise<ExecutionRun> {
@@ -127,10 +153,20 @@ function outputOf(message: Awaited<ReturnType<typeof runTurn>>): string {
 /** Execute every dependency-ready task concurrently; retries are bounded per task. */
 export async function executeExecution(id: string): Promise<void> {
   if (activeRuns.has(id)) return;
-  const run = await getExecutionRun(id);
-  if (!run) throw new InputError("Execution not found.");
-  if (run.status === "completed" || run.status === "cancelled") return;
   activeRuns.add(id);
+  let run: ExecutionRun;
+  try {
+    const loadedRun = await getExecutionRun(id);
+    if (!loadedRun) throw new InputError("Execution not found.");
+    if (loadedRun.status === "completed" || loadedRun.status === "cancelled") {
+      activeRuns.delete(id);
+      return;
+    }
+    run = loadedRun;
+  } catch (error) {
+    activeRuns.delete(id);
+    throw error;
+  }
   try {
   // A POST /run on a failed execution is an explicit retry. Preserve successful
   // prerequisite outputs, but reopen failed/blocked tasks with a fresh retry budget.
@@ -159,6 +195,8 @@ export async function executeExecution(id: string): Promise<void> {
   }
   run.status = "running";
   run.startedAt ??= new Date().toISOString();
+  run.completedAt = undefined;
+  run.error = undefined;
   await saveExecutionRun(run);
   await audit("execution.started", { runId: id });
 
@@ -194,6 +232,7 @@ export async function executeExecution(id: string): Promise<void> {
           }
           task.status = "running";
           task.startedAt = new Date().toISOString();
+          task.error = undefined;
           await saveExecutionTask(task);
           await audit("execution.task.started", { runId: id, taskId: task.id, botId: bot.id });
 
@@ -217,7 +256,12 @@ export async function executeExecution(id: string): Promise<void> {
             task.attempts += 1;
             const conversationId = `execution:${id}`;
             const routedBot = { ...bot, model };
-            const turn = runTurn({ bot: routedBot, conversationId, content: prompt });
+            const turn = runTurn({
+              bot: routedBot,
+              conversationId,
+              content: prompt,
+              execution: { runId: id, taskId: task.id },
+            });
             let message: Awaited<ReturnType<typeof runTurn>> | null;
             if (task.timeoutMs) {
               const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), task.timeoutMs));
@@ -242,6 +286,7 @@ export async function executeExecution(id: string): Promise<void> {
           } else if (result.success && result.value) {
             task.output = result.value;
             task.status = "completed";
+            task.error = undefined;
           } else {
             task.error = result.error;
             task.status = "failed";

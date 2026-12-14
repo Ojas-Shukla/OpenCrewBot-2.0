@@ -35,6 +35,7 @@ export function OperationsPanel({ onClose }: { onClose: () => void }) {
   const [scheduleWorkflowId, setScheduleWorkflowId] = useState("");
   const [scheduleCron, setScheduleCron] = useState("@daily");
   const [workflowRuns, setWorkflowRuns] = useState<ExecutionRun[]>([]);
+  const [busyExecutionId, setBusyExecutionId] = useState<string | null>(null);
 
   const reload = async () => {
     const [executionData, skillData, approvalData, scheduleData, collaborationData, chiefData, workflowData] = await Promise.all([
@@ -88,6 +89,32 @@ export function OperationsPanel({ onClose }: { onClose: () => void }) {
   const resolve = async (id: string, resolution: "allow_once" | "allow_always" | "reject") => {
     await api.resolveApproval(id, resolution);
     await reload();
+  };
+
+  const startExecution = async (id: string) => {
+    setBusyExecutionId(id);
+    try {
+      await api.runExecution(id);
+      await reload();
+      toast("Execution queued.");
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Couldn't start the execution.");
+    } finally {
+      setBusyExecutionId(null);
+    }
+  };
+
+  const stopExecution = async (id: string) => {
+    setBusyExecutionId(id);
+    try {
+      await api.cancelExecution(id);
+      await reload();
+      toast("Execution cancelled.");
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Couldn't cancel the execution.");
+    } finally {
+      setBusyExecutionId(null);
+    }
   };
 
   const loadMemory = async () => {
@@ -198,17 +225,66 @@ export function OperationsPanel({ onClose }: { onClose: () => void }) {
                 <span className="text-[14px] font-medium">{run.name}</span>
                 <span className="text-[12px] text-mute">{run.status}</span>
               </div>
+              <p className="mt-1 break-all font-mono text-[10px] text-faint">Run ID: {run.id}</p>
+              <p className="mt-1 text-[11px] text-faint">
+                Created {new Date(run.createdAt).toLocaleString()}
+                {run.startedAt && ` · Started ${new Date(run.startedAt).toLocaleString()}`}
+                {run.completedAt && ` · Completed ${new Date(run.completedAt).toLocaleString()}`}
+              </p>
+              {run.error && <p className="mt-2 text-[12px] text-danger">{run.error}</p>}
               <p className="mt-1 text-[12px] text-mute">{tasks.filter((task) => task.status === "completed").length}/{tasks.length} tasks completed</p>
               <div className="mt-2 space-y-1">
                 {tasks.map((task) => (
                   <div key={task.id} className="rounded-xl bg-raised-2 px-2.5 py-2">
                     <div className="flex justify-between gap-2 text-[12.5px]"><span>{task.title}</span><span className="text-mute">{task.status}</span></div>
-                    {task.output && <p className="mt-1 line-clamp-3 text-[12px] text-mute">{task.output}</p>}
+                    <p className="mt-1 break-all font-mono text-[10px] text-faint">Task ID: {task.id}</p>
+                    <p className="mt-1 text-[11px] text-mute">
+                      Assigned to {state.bots.find((bot) => bot.id === task.assignedBotId)?.name ?? task.assignedBotId}
+                      {" · "}{task.attempts}/{task.maxAttempts} attempts
+                      {" · "}Approval policy: {task.approvalPolicy ?? "ask"}
+                    </p>
+                    {task.dependencies.length > 0 && (
+                      <p className="mt-1 text-[11px] text-mute">
+                        Depends on: {task.dependencies.map((id) => tasks.find((candidate) => candidate.id === id)?.title ?? id).join(", ")}
+                      </p>
+                    )}
+                    <p className="mt-1 text-[10px] text-faint">
+                      Created {new Date(task.createdAt).toLocaleString()}
+                      {task.startedAt && ` · Started ${new Date(task.startedAt).toLocaleString()}`}
+                      {task.completedAt && ` · Completed ${new Date(task.completedAt).toLocaleString()}`}
+                    </p>
+                    {task.approvals?.length ? (
+                      <div className="mt-2 space-y-1">
+                        <p className="text-[11px] font-medium text-mute">Tool approvals</p>
+                        {task.approvals.map((approval) => (
+                          <p key={approval.id} className={`text-[11px] ${approval.status === "pending" ? "text-warn" : "text-mute"}`}>
+                            {approval.action}: {approval.status}
+                          </p>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="mt-1 text-[11px] text-faint">No gated tool action has requested approval.</p>
+                    )}
+                    {task.output && (
+                      <details className="mt-2">
+                        <summary className="cursor-pointer text-[11px] text-mute">Task output</summary>
+                        <p className="mt-1 whitespace-pre-wrap text-[12px] text-mute">{task.output}</p>
+                      </details>
+                    )}
                     {task.error && <p className="mt-1 text-[12px] text-danger">{task.error}</p>}
                   </div>
                 ))}
               </div>
-              {run.status === "running" && <Button className="mt-2" size="sm" variant="danger" onClick={() => void api.cancelExecution(run.id).then(reload)}>Cancel</Button>}
+              {(run.status === "planned" || run.status === "failed") && (
+                <Button className="mt-2" size="sm" variant="primary" disabled={busyExecutionId === run.id} onClick={() => void startExecution(run.id)}>
+                  {busyExecutionId === run.id ? "Starting…" : run.status === "failed" ? "Retry failed tasks" : "Start execution"}
+                </Button>
+              )}
+              {run.status === "running" && (
+                <Button className="mt-2" size="sm" variant="danger" disabled={busyExecutionId === run.id} onClick={() => void stopExecution(run.id)}>
+                  {busyExecutionId === run.id ? "Cancelling…" : "Cancel"}
+                </Button>
+              )}
             </div>
           ))}
           {!executions.length && <p className="text-[13px] text-mute">No executions yet.</p>}
