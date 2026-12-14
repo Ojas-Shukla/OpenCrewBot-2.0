@@ -1,6 +1,6 @@
 import { body, handle } from "@/lib/server/http";
 import { createBot } from "@/lib/server/service";
-import { listModels } from "@/lib/server/models";
+import { configuredHuggingFaceModel, listModels } from "@/lib/server/models";
 import { listBots, listSkills } from "@/lib/server/db";
 import { runTurn } from "@/lib/server/runtime";
 import type { ApprovalMode, BotTools } from "@/lib/shared/types";
@@ -61,10 +61,12 @@ export async function POST(request: Request) {
       getSetting<string>("chiefOfStaffBotId"),
     ]);
     const planner = bots.find((bot) => bot.id === plannerId) ?? bots[0];
+    const huggingFaceModel = configuredHuggingFaceModel();
+    const naturalLanguagePlanner = huggingFaceModel ? { ...planner, model: huggingFaceModel } : planner;
     let generated: Record<string, unknown> | null = null;
-    if (planner) {
+    if (naturalLanguagePlanner) {
       const reply = await runTurn({
-        bot: planner,
+        bot: naturalLanguagePlanner,
         conversationId: `agent-factory:${Date.now()}`,
         content: [
           "Create a complete agent configuration for this request.",

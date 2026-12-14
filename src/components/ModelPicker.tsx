@@ -12,11 +12,7 @@ import { Drawer } from "./ui";
 const price = (n: number | null) => (n === null ? "–" : `$${Number(n.toFixed(2))}`);
 
 /** Three starting points, picked from whatever the live catalog has. */
-const SUGGESTIONS: { tag: string; why: string; ids: string[] }[] = [
-  { tag: "Fastest", why: "Quick replies for the lowest cost", ids: ["nvidia/Nemotron-3_5-Lightning", "deepseek-ai/DeepSeek-V4-Flash-0731"] },
-  { tag: "Best all-rounder", why: "Good tool use, 1M context, low price", ids: ["MiniMaxAI/MiniMax-M3", "zai-org/GLM-5.3-Flash"] },
-  { tag: "Strongest", why: "Hard research, planning and code", ids: ["Qwen/Qwen3.5-397B-A17B", "deepseek-ai/DeepSeek-V4-Pro", "zai-org/GLM-5.3"] },
-];
+const SUGGESTIONS: { tag: string; why: string; ids: string[] }[] = [];
 
 function ModelDialog({ value, onPick, onClose }: { value: string; onPick: (id: string) => void; onClose: () => void }) {
   const { state, dispatch, toast } = useApp();
@@ -92,7 +88,7 @@ function ModelDialog({ value, onPick, onClose }: { value: string; onPick: (id: s
             type="button"
             onClick={refresh}
             disabled={refreshing}
-            title="Refresh from Nebius Token Factory"
+            title="Refresh configured model list"
             aria-label="Refresh model list"
             className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-raised text-mute ring-1 ring-line hover:text-ink disabled:opacity-50"
           >
@@ -175,7 +171,7 @@ function ModelDialog({ value, onPick, onClose }: { value: string; onPick: (id: s
       <p className="mt-4 flex items-start gap-1.5 text-[12px] leading-snug text-faint">
         <Sparkles size={13} className="mt-px shrink-0" />
         <span>
-          {live ? `Live from Nebius Token Factory. Prices are $ in / out per 1M tokens. ` : "Built-in list. Add NEBIUS_API_KEY for the live catalog. "}
+          {live ? "Live models from configured providers." : "Add HUGGINGFACE_API_KEY or GROQ_API_KEY for live models."}
           Auto routing, where Jev picks a model per message, is coming soon.
         </span>
       </p>

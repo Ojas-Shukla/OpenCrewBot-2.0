@@ -1,7 +1,7 @@
 // App storage: bots, rooms, and the chat transcript the UI shows. Mastra keeps
 // its own store (mastra.db) for each bot's model-facing thread history.
-import { createClient, type Client } from "@libsql/client";
-import { APP_DB_URL } from "./config";
+import { APP_DATABASE_URL } from "./config";
+import { createDatabase, type DatabaseClient } from "./database";
 import type {
   ApprovalRequest,
   Bot,
@@ -20,13 +20,13 @@ import type {
 // Cached across hot reloads, together with the file it points at, so a
 // changed database path opens a fresh connection instead of reusing one
 // bound to a file that has moved.
-const g = globalThis as unknown as { __opencrewbotDb?: { url: string; schema?: number; client: Promise<Client> } };
+const g = globalThis as unknown as { __opencrewbotDb?: { url: string; schema?: number; client: Promise<DatabaseClient> } };
 
 /** Bump when a table is added, so a hot-reloaded server re-runs the CREATE statements. */
 const SCHEMA_VERSION = 5;
 
-async function open(): Promise<Client> {
-  const db = createClient({ url: APP_DB_URL });
+async function open(): Promise<DatabaseClient> {
+  const db = await createDatabase(APP_DATABASE_URL);
   await db.batch(
     [
       "CREATE TABLE IF NOT EXISTS bots (id TEXT PRIMARY KEY, data TEXT NOT NULL)",
@@ -90,14 +90,14 @@ async function open(): Promise<Client> {
   return db;
 }
 
-export function db(): Promise<Client> {
+export function db(): Promise<DatabaseClient> {
   const cached = g.__opencrewbotDb;
-  if (cached?.url === APP_DB_URL && cached.schema === SCHEMA_VERSION) return cached.client;
+   if (cached?.url === APP_DATABASE_URL && cached.schema === SCHEMA_VERSION) return cached.client;
   // Close the old connection (an older build cached the bare promise).
-  const stale = cached && "client" in cached ? cached.client : (cached as unknown as Promise<Client> | undefined);
+   const stale = cached && "client" in cached ? cached.client : (cached as unknown as Promise<DatabaseClient> | undefined);
   void stale?.then((c) => c.close()).catch(() => {});
   const client = open();
-  g.__opencrewbotDb = { url: APP_DB_URL, schema: SCHEMA_VERSION, client };
+   g.__opencrewbotDb = { url: APP_DATABASE_URL, schema: SCHEMA_VERSION, client };
   return client;
 }
 

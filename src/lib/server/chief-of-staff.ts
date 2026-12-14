@@ -4,6 +4,7 @@ import { createExecution, executeExecution } from "./execution";
 import { runTurn } from "./runtime";
 import { readSharedMemory } from "./memory-files";
 import { InputError } from "./errors";
+import { configuredHuggingFaceModel } from "./models";
 
 export async function chiefOfStaffConfiguration() {
   const bots = await listBots();
@@ -44,6 +45,8 @@ export async function planAndExecute(input: { name?: string; instruction: string
   const configured = await getSetting<string>("chiefOfStaffBotId");
   const plannerId = input.plannerBotId || configured;
   const planner = bots.find((bot) => bot.id === plannerId) ?? bots[0];
+  const huggingFaceModel = configuredHuggingFaceModel();
+  const naturalLanguagePlanner = huggingFaceModel ? { ...planner, model: huggingFaceModel } : planner;
   if (input.plannerBotId && !bots.some((bot) => bot.id === input.plannerBotId)) throw new InputError("Selected planner agent does not exist.");
   const projectName = input.name?.trim() || "default";
   const shared = readSharedMemory("project", projectName).trim();
@@ -68,7 +71,7 @@ export async function planAndExecute(input: { name?: string; instruction: string
   let tasks: ExecutionTaskInput[] = [];
   let executionName = input.name?.trim() || instruction.slice(0, 120);
   const reply = await runTurn({
-    bot: planner,
+    bot: naturalLanguagePlanner,
     conversationId: `chief-of-staff:${Date.now()}`,
     content: prompt,
   });
@@ -114,7 +117,7 @@ export async function planAndExecute(input: { name?: string; instruction: string
       key: "consolidate",
       title: "Consolidate team contributions",
       description: "Review every independent contribution, identify conflicts and gaps, and assemble one final deliverable.",
-      assignedBotId: planner.id,
+      assignedBotId: naturalLanguagePlanner.id,
       dependencies: selected.map((bot) => `agent-${bot.id}`),
     });
   }

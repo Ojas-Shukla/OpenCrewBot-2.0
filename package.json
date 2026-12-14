@@ -10,6 +10,7 @@
     "lint": "eslint",
     "test:smoke": "node scripts/smoke-test.mjs",
     "test:unit": "node --experimental-strip-types --test tests/*.test.mjs",
+    "db:migrate": "node scripts/migrate-to-postgres.mjs",
     "scheduler": "node scripts/scheduler-daemon.mjs"
   },
   "dependencies": {
@@ -27,6 +28,7 @@
     "clsx": "^2.1.1",
     "lucide-react": "^1.55.0",
     "next": "16.4.0",
+    "pg": "^8.16.3",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-markdown": "^10.1.0",
@@ -37,6 +39,7 @@
   "devDependencies": {
     "@tailwindcss/turbopack": "^4",
     "@types/node": "^20",
+    "@types/pg": "^8.15.5",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",

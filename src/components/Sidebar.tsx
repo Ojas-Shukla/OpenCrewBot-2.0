@@ -8,7 +8,6 @@ import { timeLabel } from "@/lib/client/format";
 import type { Bot, ConversationSummary, Room } from "@/lib/shared/types";
 import { useApp } from "./OpenCrewBotApp";
 import { BotAvatar, IconButton, Mascot, RoomAvatar } from "./ui";
-import { NebiusLogo } from "./NebiusLogo";
 
 type Row =
   | { kind: "room"; id: string; room: Room; summary?: ConversationSummary }
@@ -177,19 +176,16 @@ function SidebarFooter() {
   const { state, setPanel } = useApp();
   const status = state.status;
   const missing = status ? Object.values(status.keys).filter((on) => !on).length : 0;
-  const settingsHint = status?.mock ? "Settings · mock mode until NEBIUS_API_KEY is set" : missing ? `Settings · ${missing} key${missing === 1 ? "" : "s"} not set` : "Settings";
+  const settingsHint = status?.mock ? "Settings · mock mode until a model provider is configured" : missing ? `Settings · ${missing} key${missing === 1 ? "" : "s"} not set` : "Settings";
   return (
     <div className="flex items-center gap-1 border-t border-line px-3 py-3">
-      <a
-        href="https://tokenfactory.nebius.com"
-        target="_blank"
-        rel="noopener noreferrer"
-        className="flex h-10 min-w-0 shrink items-center gap-2 rounded-xl px-3 ring-1 ring-line transition-colors hover:bg-hover hover:ring-line-strong"
-        title="Models by Nebius Token Factory"
+      <button
+        type="button"
+        onClick={() => setPanel({ kind: "settings" })}
+        className="flex h-10 min-w-0 shrink items-center rounded-xl px-3 text-[10px] font-semibold tracking-[0.08em] text-faint uppercase ring-1 ring-line transition-colors hover:bg-hover hover:ring-line-strong"
       >
-        <span className="shrink-0 text-[10px] font-semibold tracking-[0.08em] text-faint uppercase">Powered by</span>
-        <NebiusLogo height={14} className="shrink-0" />
-      </a>
+        Provider settings
+      </button>
       <IconButton label="Connections" onClick={() => setPanel({ kind: "connections" })} className="ml-auto">
         <Plug size={18} />
       </IconButton>

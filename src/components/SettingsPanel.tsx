@@ -39,18 +39,18 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
         </p>
         <ul className="mt-3 divide-y divide-line rounded-2xl bg-raised">
           <KeyRow
-            name="Nebius Token Factory"
-            envVar="NEBIUS_API_KEY"
-            ok={Boolean(status?.keys.nebius)}
-            what="The open-source models every bot runs on. Without it, bots use a scripted mock model."
-            href="https://tokenfactory.nebius.com"
+            name="Hugging Face"
+            envVar="HUGGINGFACE_*"
+            ok={Boolean(status?.keys.huggingFace)}
+            what="Hosted Hugging Face Inference Providers used for bot responses and natural-language planning."
+            href="https://huggingface.co/inference"
           />
           <KeyRow
-            name="OpenAI-compatible endpoint"
-            envVar="OPENCREWBOT_OPENAI_COMPATIBLE_*"
-            ok={Boolean(status?.keys.openaiCompatible)}
-            what="Optional fallback provider. Configure a compatible base URL, API key, provider ID and model IDs in .env."
-            href="https://platform.openai.com"
+            name="Groq"
+            envVar="GROQ_*"
+            ok={Boolean(status?.keys.groq)}
+            what="Hosted Groq models used for bot responses and natural-language planning."
+            href="https://console.groq.com"
           />
           <KeyRow name="Tavily" envVar="TAVILY_API_KEY" ok={Boolean(status?.keys.tavily)} what="Web search, page reading and site crawls." href="https://app.tavily.com" />
           <KeyRow

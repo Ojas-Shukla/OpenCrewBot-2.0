@@ -51,6 +51,11 @@ async function seed() {
   const hasSeedMarker = existsSync(SEED_MARKER);
   const tools = { webSearch: true, memory: true, codeMode: false, browser: false, askUser: true };
   let existing = await store.listBots();
+  for (const bot of existing) {
+    if (!bot.model.startsWith("huggingface:") && !bot.model.startsWith("groq:") && bot.model !== "mock") {
+      await store.saveBot({ ...bot, model: DEFAULT_MODEL });
+    }
+  }
   let scout = existing.find((bot) => bot.name === "Scout");
   let quill = existing.find((bot) => bot.name === "Quill");
   let atlas = existing.find((bot) => bot.name === "Atlas");

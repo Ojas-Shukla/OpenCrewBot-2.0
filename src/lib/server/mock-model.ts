@@ -1,4 +1,4 @@
-// A scripted stand-in for a real model, used when NEBIUS_API_KEY is missing.
+// A scripted stand-in for a real model, used when no model provider is configured.
 // It streams a short reply and exercises the same paths a real model does:
 // "remember …" calls the memory tool, "search …" calls web search, "ask me …"
 // asks a question card, and "open <url>" drives the browser (which asks first).
@@ -120,9 +120,9 @@ export function createMockModel(botName: string) {
       }
 
       const reply =
-        `Hi, I'm **${botName}**, running on the *mock model* because no \`NEBIUS_API_KEY\` is set yet.\n\n` +
+        `Hi, I'm **${botName}**, running on the *mock model* because no model provider is configured yet.\n\n` +
         `You said: "${said.slice(0, 200)}"\n\n` +
-        "Try `remember that I like short answers`, `search for Nebius Token Factory`, or `ask me something` to see tools run.";
+        "Try `remember that I like short answers`, `search for an example topic`, or `ask me something` to see tools run.";
       return { stream: streamOf([...start, ...textParts(reply), { type: "finish", finishReason: "stop", usage }]) };
     }) as never,
   });

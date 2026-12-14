@@ -8,15 +8,14 @@
 
 **An open-source alternative to Grok Bot, on open models. Each bot has its own model, tools, memory and cloud browser.**
 
-Built with [Mastra](https://mastra.ai) and [Nebius Token Factory](https://tokenfactory.nebius.com) · [Get started](#get-started) · [Overview](#overview) · [Architecture](#architecture) · [Features](#features) · [Data and privacy](#data-and-privacy)
+Built with [Mastra](https://mastra.ai) and configurable Hugging Face/Groq models · [Get started](#get-started) · [Overview](#overview) · [Architecture](#architecture) · [Features](#features) · [Data and privacy](#data-and-privacy)
 
 ![Next.js 16](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white)
 ![Mastra](https://img.shields.io/badge/harness-Mastra-6d28d9)
-![Nebius Token Factory](https://img.shields.io/badge/models-Nebius%20Token%20Factory-e0ff4f?labelColor=0b0b0b)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 [![Built by Studio1 team](https://img.shields.io/badge/built%20by-Studio1%20team-ff6b1a)](https://studio1hq.com)
 
-Run OpenCrewBot on your own machine. Bring a Nebius Token Factory key or configure an OpenAI-compatible provider for model calls. Tavily, Browserbase, Jev and Composio credentials enable their respective integrations. Without model credentials, the app uses mock mode so you can try the interface first.
+Run OpenCrewBot on your own machine. Configure Hugging Face or Groq for model calls. Tavily, Browserbase, Jev and Composio credentials enable their respective integrations. Without model credentials, the app uses mock mode so you can try the interface first.
 
 </div>
 
@@ -44,7 +43,7 @@ OpenCrewBot treats AI as a messaging app. Every contact in the sidebar is a bot 
 
 Give each bot a name, a role, instructions, a model and a set of tools. Each reply shows its tokens and cost.
 
-**Choose the model from the bot's Details.** **Change** opens a model sheet with the available models, search, context size, tool support and price when known. OpenAI-compatible endpoints can be added through server configuration. Executions try their task model, agent model and configured fallbacks in order when a model call fails. Automatic per-message model routing is not provided.
+**Choose the model from the bot's Details.** **Change** opens a model sheet with the available models, search, context size, tool support and price when known. Groq and Hugging Face endpoints are configured through server environment variables. Executions try their task model, agent model and configured fallbacks in order when a model call fails. Automatic per-message model routing is not provided.
 
 The agent factory can generate a bot definition from an instruction and validates the model, tools, skills and fallback models against configured options. The details panel keeps a short summary of the bot, with the full editor one click away. Changes apply from the bot's next reply.
 
@@ -102,7 +101,7 @@ On **Ask first**, a bot stops before a tool action and shows an approval card in
 
 <table><tr><td>
 
-<img src="docs/screenshots/approval.png" alt="Quill asks to open tokenfactory.nebius.com in its browser and waits for Allow once or Deny" width="900">
+<img src="docs/screenshots/approval.png" alt="Quill requests approval before opening an external page" width="900">
 
 </td></tr></table>
 
@@ -137,7 +136,7 @@ OpenCrewBot doesn't build its own agent loop. Each bot gets a Mastra [`AgentCont
 
 ![Diagram](/public/image.png)
 
-All keys stay on the server. Without Nebius or configured OpenAI-compatible model credentials, bots run on a scripted mock model that streams replies and exercises supported tools, so you can try the interface before configuring a provider.
+All keys stay on the server. Without Hugging Face or Groq credentials, bots run on a scripted mock model that streams replies and exercises supported tools, so you can try the interface before configuring a provider.
 
 ## Get started
 
@@ -153,15 +152,44 @@ pnpm dev
 
 Open **http://localhost:3000**. On first run OpenCrewBot seeds eight agents and four collaboration rooms, including Scout (research), Quill (writing), Atlas (planning), and Studio.
 
+### PostgreSQL
+
+The application database supports PostgreSQL through `OPENCREWBOT_DATABASE_URL` or `DATABASE_URL`. When neither is set, OpenCrewBot continues to use the existing local SQLite database at `data/opencrewbot.db`.
+
+For the included Docker setup:
+
+```sh
+docker compose up -d postgres
+```
+
+Docker PostgreSQL listens on host port `5433`:
+
+```sh
+OPENCREWBOT_DATABASE_URL=postgresql://opencrewbot:opencrewbot@127.0.0.1:5433/opencrewbot
+```
+
+To migrate the existing SQLite application records into PostgreSQL:
+
+```sh
+export OPENCREWBOT_DATABASE_URL=postgresql://opencrewbot:opencrewbot@127.0.0.1:5432/opencrewbot
+pnpm db:migrate
+```
+
+The migration script copies bots, rooms, messages, executions, approvals, memory records, workflows, skills and collaboration records. Markdown memory files remain in `OPENCREWBOT_DATA_DIR/workspaces`; PostgreSQL is used for the application database, while Mastra's model-side thread database remains local for this checkout.
+
 Add your keys to `.env`, then restart `pnpm dev`. Every key is optional:
 
 | Variable | What it turns on |
 | --- | --- |
-| `NEBIUS_API_KEY` | Real models from [Nebius Token Factory](https://tokenfactory.nebius.com). Without either this or a compatible provider, bots use the mock model. |
-| `OPENCREWBOT_OPENAI_COMPATIBLE_BASE_URL` | Optional OpenAI-compatible API endpoint. |
-| `OPENCREWBOT_OPENAI_COMPATIBLE_API_KEY` | API key for the compatible endpoint. |
-| `OPENCREWBOT_OPENAI_COMPATIBLE_PROVIDER_ID` | Optional provider prefix (default `openai-compatible`). |
-| `OPENCREWBOT_OPENAI_COMPATIBLE_MODELS` | Comma-separated model IDs exposed by the compatible endpoint. |
+| `HUGGINGFACE_API_KEY` | Hugging Face Inference Providers through the API-compatible router. |
+| `HUGGINGFACE_BASE_URL` | Optional Hugging Face API-compatible base URL (default `https://router.huggingface.co/v1`). |
+| `HUGGINGFACE_MODELS` | Optional comma-separated Hugging Face model IDs exposed in the model picker. |
+| `HUGGINGFACE_PROVIDER_ID` | Optional provider prefix (default `huggingface`). |
+| `HUGGINGFACE_CHIEF_MODEL` | Optional Hugging Face model used preferentially by the Chief of Staff and agent factory. |
+| `GROQ_API_KEY` | Groq API key for hosted model calls. |
+| `GROQ_BASE_URL` | Optional Groq-compatible API endpoint (default `https://api.groq.com/openai/v1`). |
+| `GROQ_PROVIDER_ID` | Optional provider prefix (default `groq`). |
+| `GROQ_MODELS` | Comma-separated Groq model IDs exposed in the model picker. |
 | `CRON_SECRET` | Secret required by the authenticated scheduled-workflow trigger. Set it on the app and scheduler worker. |
 | `OPENCREWBOT_URL` | Optional base URL used by the standalone scheduler worker (default `http://127.0.0.1:3000`). |
 | `SCHEDULER_INTERVAL_MS` | Optional polling interval for the standalone scheduler worker in milliseconds (default `30000`). |
@@ -180,7 +208,7 @@ Add your keys to `.env`, then restart `pnpm dev`. Every key is optional:
 - `remember that I like short answers` calls the memory tool and writes to `MEMORY.md`.
 - `ask me something` shows a question card and resumes when you answer.
 - `open https://example.com` shows an approval card first, in a bot with the Browser tool on.
-- `search for Nebius Token Factory` runs a real Tavily search once `TAVILY_API_KEY` is set.
+- `search for an example topic` runs a real Tavily search once `TAVILY_API_KEY` is set.
 
 ### Scheduled workflow runner
 
@@ -196,7 +224,7 @@ The worker polls the authenticated `POST /api/workflows/cron` endpoint at the co
 
 Bots, rooms and the chat transcript are stored in SQLite at `data/opencrewbot.db`. Mastra keeps each bot's model-side thread history in `data/mastra.db`. Each bot's memory is `data/workspaces/<botId>/MEMORY.md`. Nothing leaves your machine except calls to the services you configure:
 
-- **Nebius Token Factory** receives each bot's system prompt (including its `MEMORY.md`), the conversation, and tool results.
+- **Your configured Hugging Face or Groq provider** receives each bot's system prompt (including its `MEMORY.md`), the conversation, and tool results.
 - **Tavily** receives search queries and the URLs a bot reads or crawls.
 - **Browserbase** runs the cloud browser, so it sees the pages a bot visits and anything typed into them. Sessions are released when a bot is reset or deleted, and expire after `BROWSERBASE_SESSION_MINUTES`.
 - **Jev** receives the room name, member names and descriptions, the last few room messages and the new message, when an Auto room has no @mention.
@@ -212,7 +240,7 @@ It assumes one local owner and has no sign-in. To keep it that way, `pnpm dev` a
 | Area | Included |
 | --- | --- |
 | Bots | Eight seeded agents, live-model-generated agent definitions, role, instructions, model, tools and approval level; pin, search, unread counts, live typing status |
-| Models | Nebius and configured OpenAI-compatible models; fallback candidates for execution tasks; switch without a restart; tokens and cost on replies |
+| Models | Hugging Face and Groq models; fallback candidates for execution tasks; switch without a restart; tokens and cost on replies |
 | Connections | Composio apps with one-click sign-in, your own MCP servers (GitHub preset), per-bot access, approval for actions |
 | Chat | Streaming Markdown, reasoning, tool steps with sources, Stop, and messages queued while a bot is busy |
 | Rooms | Four seeded rooms, @mentions, `@everyone`, Auto routing with Jev, parallel responses, hand-offs, collaboration records, and a bounded peer-review step |
@@ -245,7 +273,7 @@ It assumes one local owner and has no sign-in. To keep it that way, `pnpm dev` a
 - `src/lib/server/rooms.ts` and `jev.ts`: room routing, catch-up context and hand-offs.
 - `src/lib/server/memory-files.ts`: `MEMORY.md` reads, writes, edits and redaction.
 - `src/lib/server/browserbase.ts`: creates, announces and releases each bot's Browserbase session.
-- `src/lib/server/mock-model.ts`: the scripted model used without a Nebius key.
+- `src/lib/server/mock-model.ts`: the scripted model used without a configured model provider.
 - `src/components/`: the chat interface. `src/lib/client/store.ts` folds server events into state.
 
 ## Contributing
