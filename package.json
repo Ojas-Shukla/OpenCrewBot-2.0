@@ -4,9 +4,9 @@
   "private": true,
   "license": "MIT",
   "scripts": {
-    "dev": "next dev -H 127.0.0.1",
+    "dev": "next dev -H 0.0.0.0 -p $PORT",
     "build": "next build",
-    "start": "next start -H 127.0.0.1",
+    "start": "next start -H 0.0.0.0 -p $PORT",
     "lint": "eslint",
     "test:smoke": "node scripts/smoke-test.mjs",
     "test:unit": "node --experimental-strip-types --test tests/*.test.mjs",
