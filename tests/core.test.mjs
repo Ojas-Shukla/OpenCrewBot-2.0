@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { nextCronRun, validateCron } from "../src/lib/server/cron.ts";
-import { canScheduleRoomFollowUp, classifyRoomRequest, enqueueRoomTask, executionTaskConversationId, identifyRelevantSkills, isChallengeContent, MAX_ROOM_MEMBERS, MAX_ROOM_TURNS, mayAutoApprove, parseExecutionRoutingDecision, parseReviewFindings, readyTasks, recoverInterruptedRoomRun, recoverInterruptedTask, retryWithFallback, runTaskWithTimeout, upsertExecutionApproval } from "../src/lib/server/execution-policy.ts";
+import { applyApprovalDecision, canScheduleRoomFollowUp, classifyRoomRequest, enqueueRoomTask, executionTaskConversationId, identifyRelevantSkills, isChallengeContent, MAX_ROOM_MEMBERS, MAX_ROOM_TURNS, mayAutoApprove, parseExecutionRoutingDecision, parseReviewFindings, readyTasks, redactSensitiveValue, recoverInterruptedRoomRun, recoverInterruptedTask, retryWithFallback, runTaskWithTimeout, toolPermissionCategory, upsertExecutionApproval, withinControlledAccessLimits } from "../src/lib/server/execution-policy.ts";
+import { decryptSecret, encryptSecret } from "../src/lib/server/secrets.ts";
 
 test("cron parser computes the next UTC run and rejects invalid expressions", () => {
   const from = new Date("2026-11-21T17:13:30.000Z");
@@ -118,10 +119,68 @@ test("dependency-ready tasks can run in parallel", () => {
 });
 
 test("controlled access auto-approves only explicitly configured tools", () => {
-  assert.equal(mayAutoApprove("controlled", ["repo_read"], "repo_read"), true);
+  assert.equal(mayAutoApprove("controlled", ["repo_read"], "repo_read", { query: "small" }), true);
+  assert.equal(mayAutoApprove("controlled", ["repo_read"], "repo_read", {}, 4), true);
   assert.equal(mayAutoApprove("controlled", ["repo_read"], "repo_write"), false);
+  assert.equal(mayAutoApprove("controlled", ["repo_read"], "repo_read", { query: "x".repeat(1001) }), false);
+  assert.equal(mayAutoApprove("controlled", ["repo_read"], "repo_read", {}, 5), false);
   assert.equal(mayAutoApprove("ask", ["repo_write"], "repo_write"), false);
   assert.equal(mayAutoApprove("full", [], "repo_write"), true);
+});
+
+test("external and unknown tools require approval unless full access is enabled", () => {
+  assert.equal(toolPermissionCategory("skill_list"), "read");
+  assert.equal(toolPermissionCategory("skill_load"), "edit");
+  assert.equal(toolPermissionCategory("web_search"), "mcp");
+  assert.equal(toolPermissionCategory("mcp_ab12_get_record"), "mcp");
+  assert.equal(toolPermissionCategory("COMPOSIO_SEARCH_TOOLS"), "mcp");
+  assert.equal(toolPermissionCategory("browser_snapshot"), "execute");
+  assert.equal(toolPermissionCategory("unregistered_tool"), "other");
+});
+
+test("controlled argument limits reject oversized or deeply nested tool calls", () => {
+  assert.equal(withinControlledAccessLimits({ rows: Array.from({ length: 20 }, (_, i) => i) }), true);
+  assert.equal(withinControlledAccessLimits({ rows: Array.from({ length: 21 }, (_, i) => i) }), false);
+  assert.equal(withinControlledAccessLimits({ payload: "x".repeat(4_001) }), false);
+  assert.equal(withinControlledAccessLimits({ a: { b: { c: { d: { e: { f: { g: 1 } } } } } } }), false);
+  assert.equal(withinControlledAccessLimits({ amount_usd: 10 }), false);
+  assert.equal(withinControlledAccessLimits({ recipient: "person@example.com" }), false);
+  assert.equal(withinControlledAccessLimits({ url: "https://example.com" }), false);
+});
+
+test("rejected, expired and cancelled approvals decline the tool call without execution", async () => {
+  let executions = 0;
+  for (const resolution of ["reject", "expired", "cancelled"]) {
+    let declines = 0;
+    const result = await applyApprovalDecision(
+      resolution,
+      async () => { executions += 1; },
+      async () => { declines += 1; },
+    );
+    assert.equal(result, undefined);
+    assert.equal(declines, 1);
+  }
+  assert.equal(executions, 0);
+});
+
+test("approval previews redact credentials in objects, JSON strings and bearer headers", () => {
+  assert.equal(redactSensitiveValue({ token: "secret-value", query: "public" }), '{"token":"[REDACTED]","query":"public"}');
+  assert.equal(redactSensitiveValue('{"authorization":"Bearer abc.def","name":"ok"}'), '{"authorization":"[REDACTED]","name":"ok"}');
+  assert.equal(redactSensitiveValue("Authorization: Bearer abc.def"), "Authorization: [REDACTED]");
+});
+
+test("MCP credentials use authenticated encryption at rest", () => {
+  const previous = process.env.OPENCREWBOT_ENCRYPTION_KEY;
+  process.env.OPENCREWBOT_ENCRYPTION_KEY = "test-key-that-is-at-least-thirty-two-characters";
+  try {
+    const encrypted = encryptSecret("sensitive-token");
+    assert.notEqual(encrypted, "sensitive-token");
+    assert.equal(decryptSecret(encrypted), "sensitive-token");
+    assert.throws(() => decryptSecret(`${encrypted.slice(0, -2)}xx`), /decryption failed/);
+  } finally {
+    if (previous === undefined) delete process.env.OPENCREWBOT_ENCRYPTION_KEY;
+    else process.env.OPENCREWBOT_ENCRYPTION_KEY = previous;
+  }
 });
 
 test("semantic skill identification matches intent and avoids incidental keywords", () => {

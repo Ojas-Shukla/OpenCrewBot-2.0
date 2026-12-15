@@ -95,7 +95,7 @@ _The Memory tab is the file itself. The panel refreshes live when the bot writes
 
 ### Ask before acting
 
-On **Ask first**, a bot stops before a tool action and shows an approval card in chat. **Allow once** runs it; **Always allow** adds that exact tool name to the bot's controlled allowlist; **Deny** rejects it. **Controlled access** only auto-approves explicitly allowed tool names; other tools still ask. **Full access** acts without asking. Decisions and expirations are recorded centrally. Bots can pause to ask you a question, with suggested answers as buttons, and resume when you reply.
+On **Ask first**, external, editing, code-execution and unknown tools wait for approval and show a redacted action preview. Only local skill discovery and user-question tools are exempt. **Allow once** runs the action; **Always allow** adds that exact tool name to the bot's controlled allowlist; **Deny** records rejection and declines the pending tool call before it can continue. **Controlled access** auto-approves only exact allowlisted tool names, capped at five actions per turn, 4 KB of arguments, 1,000 characters per string, 20 array items and six nested levels. Arguments containing financial amounts or destinations (such as recipients, URLs, accounts, channels or paths) always require per-action approval; all other out-of-bounds actions ask first. **Full access** permits enabled tools without asking. Tool starts/completions, approval decisions and expirations are recorded in the Operations audit log. MCP credentials are encrypted at rest using `OPENCREWBOT_ENCRYPTION_KEY`; set a stable private value of at least 32 characters before adding credentials. Legacy plaintext MCP credentials are encrypted on access when the key is configured; without it, credential access fails closed.
 
 <div align="center">
 
@@ -115,7 +115,7 @@ _Nothing happens until you choose. Staged example content._
 | --- | --- | --- |
 | Web search | Search, read pages and crawl sites, with sources shown under the answer | [Tavily](https://tavily.com) via `@mastra/tavily` |
 | Memory | Read and update the bot's own `MEMORY.md` | Local files |
-| Code mode | The model writes one TypeScript function that calls several tools at once, so multi-step questions take one round trip | Mastra Code Mode, in a QuickJS (WebAssembly) sandbox |
+| Code mode | Run isolated TypeScript for calculations and data transforms; it cannot call external tools or access the network | Mastra Code Mode, in a QuickJS (WebAssembly) sandbox |
 | Browser | A real cloud browser for pages that need clicks, forms or JavaScript. Watch it live from the chat and click in to take over | [Browserbase](https://www.browserbase.com) via Mastra `AgentBrowser` |
 | Ask me | Pause and ask you a question with a card in chat | Mastra `ask_user` |
 
@@ -194,6 +194,7 @@ Add your keys to `.env`, then restart `pnpm dev`. Every key is optional:
 | `OPENCREWBOT_URL` | Optional base URL used by the standalone scheduler worker (default `http://127.0.0.1:3000`). |
 | `SCHEDULER_INTERVAL_MS` | Optional polling interval for the standalone scheduler worker in milliseconds (default `30000`). |
 | `TAVILY_API_KEY` | Web search, page reading and site crawls. |
+| `OPENCREWBOT_ENCRYPTION_KEY` | Stable private key (at least 32 characters) used to encrypt MCP credentials at rest. |
 | `BROWSERBASE_API_KEY` | Cloud browsers for bots with the Browser tool. |
 | `BROWSERBASE_PROJECT_ID` | Optional. Inferred from the key when empty. |
 | `BROWSERBASE_SESSION_MINUTES` | Optional cap on one browser session (default 15). |
@@ -250,7 +251,7 @@ It assumes one local owner and has no sign-in. To keep it that way, `pnpm dev` a
 | Skills | Eight seeded reusable skills, text-based skill selection, and built-in capability provisioning |
 | Workflows | Workflow templates, manual runs, UTC cron schedules, in-process scheduler and authenticated standalone scheduler worker |
 | Browser | Browserbase session per bot, embedded live view with takeover, release on reset |
-| Code mode | Multi-tool TypeScript in a QuickJS sandbox with no filesystem or network access |
+| Code mode | TypeScript calculations in a QuickJS sandbox with no filesystem, network or nested tool access |
 | Mock mode | A scripted model that exercises supported tools, approvals and streaming without model credentials |
 
 **Current limitations.** Semantic chat routing depends on planner model quality; if the decision is invalid or unavailable, requests are conservatively planned. Planner fallback uses the configured specialist roster rather than regenerating a plan. Agent generation needs a working model provider; skill definitions are seeded and selection is text-based. Peer review depends on model output and is not a deterministic fact-check. The scheduler worker must remain running, and the app is single-user with no sign-in; keep it on localhost unless you add authentication and deployment protections. Composio, Browserbase, Jev and other live integrations require credentials and separate live verification. The seven assignment business demonstrations have not all been documented as end-to-end acceptance tests.

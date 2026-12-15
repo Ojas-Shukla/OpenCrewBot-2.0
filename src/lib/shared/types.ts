@@ -272,6 +272,13 @@ export interface ApprovalRequest {
   toolCallId?: string;
 }
 
+export interface AuditEvent {
+  id: string;
+  type: string;
+  createdAt: string;
+  data: unknown;
+}
+
 export interface WorkflowTemplate {
   id: string;
   name: string;

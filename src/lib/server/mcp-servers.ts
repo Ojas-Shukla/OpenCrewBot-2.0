@@ -7,6 +7,7 @@ import type { ToolsInput } from "@mastra/core/agent";
 import type { McpServer } from "@/lib/shared/types";
 import { getSetting, setSetting } from "./db";
 import { InputError } from "./errors";
+import { decryptSecret, encryptSecret, isEncryptedSecret } from "./secrets";
 
 interface StoredServer {
   id: string;
@@ -21,7 +22,30 @@ interface StoredServer {
 const KEY = "mcp.servers";
 
 async function stored(): Promise<StoredServer[]> {
-  return (await getSetting<StoredServer[]>(KEY)) ?? [];
+  const saved = (await getSetting<StoredServer[]>(KEY)) ?? [];
+  let migrated = false;
+  const decoded = saved.map((server) => {
+    const token = server.token
+      ? isEncryptedSecret(server.token) ? decryptSecret(server.token) : (migrated = true, server.token)
+      : undefined;
+    const headers = Object.fromEntries(Object.entries(server.headers ?? {}).map(([name, value]) => {
+      if (isEncryptedSecret(value)) return [name, decryptSecret(value)];
+      migrated = true;
+      return [name, value];
+    }));
+    return { ...server, token, headers };
+  });
+  if (migrated) await persist(decoded);
+  return decoded;
+}
+
+async function persist(servers: StoredServer[]): Promise<void> {
+  const encrypted = servers.map((server) => ({
+    ...server,
+    token: server.token ? encryptSecret(server.token) : undefined,
+    headers: Object.fromEntries(Object.entries(server.headers ?? {}).map(([name, value]) => [name, encryptSecret(value)])),
+  }));
+  await setSetting(KEY, encrypted);
 }
 
 function toPublic(s: StoredServer): McpServer {
@@ -44,6 +68,10 @@ function validate(input: { name?: string; url?: string }) {
     if (url.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(url.hostname)) {
       throw new InputError("Use an https:// URL (http is only allowed for localhost).");
     }
+    if (url.username || url.password) throw new InputError("Put MCP credentials in the encrypted token/header fields, not in the URL.");
+    if ([...url.searchParams.keys()].some((key) => /token|secret|password|api[_-]?key|credential/i.test(key))) {
+      throw new InputError("Put MCP credentials in the encrypted token/header fields, not in URL query parameters.");
+    }
   } catch (error) {
     if (error instanceof InputError) throw error;
     throw new InputError("That doesn't look like a URL.");
@@ -59,15 +87,12 @@ export async function addServer(input: { name: string; url: string; token?: stri
     token: input.token?.trim() || undefined,
     headers: Object.fromEntries(Object.entries(input.headers ?? {}).filter(([k, v]) => k.trim() && v.trim())),
   };
-  await setSetting(KEY, [...(await stored()), server]);
+  await persist([...(await stored()), server]);
   return toPublic(server);
 }
 
 export async function removeServer(id: string): Promise<void> {
-  await setSetting(
-    KEY,
-    (await stored()).filter((s) => s.id !== id),
-  );
+  await persist((await stored()).filter((s) => s.id !== id));
 }
 
 function clientFor(servers: StoredServer[], id: string): MCPClient {

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api } from "@/lib/client/api";
-import type { ApprovalRequest, CollaborationRecord, ExecutionRun, ExecutionTask, ReusableSkill, ScheduledWorkflow } from "@/lib/shared/types";
+import type { ApprovalRequest, AuditEvent, CollaborationRecord, ExecutionRun, ExecutionTask, ReusableSkill, ScheduledWorkflow } from "@/lib/shared/types";
 import { useApp } from "./OpenCrewBotApp";
 import { Button, Drawer, inputClass } from "./ui";
 
@@ -21,6 +21,7 @@ export function OperationsPanel({ onClose }: { onClose: () => void }) {
   const [executions, setExecutions] = useState<Array<{ run: ExecutionRun; tasks: ExecutionTask[] }>>([]);
   const [skills, setSkills] = useState<ReusableSkill[]>([]);
   const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
+  const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
   const [schedules, setSchedules] = useState<ScheduledWorkflow[]>([]);
   const [collaboration, setCollaboration] = useState<CollaborationRecord[]>([]);
   const [memoryScope, setMemoryScope] = useState<"room" | "project" | "user">("project");
@@ -38,10 +39,11 @@ export function OperationsPanel({ onClose }: { onClose: () => void }) {
   const [busyExecutionId, setBusyExecutionId] = useState<string | null>(null);
 
   const reload = async () => {
-    const [executionData, skillData, approvalData, scheduleData, collaborationData, chiefData, workflowData] = await Promise.all([
+    const [executionData, skillData, approvalData, auditData, scheduleData, collaborationData, chiefData, workflowData] = await Promise.all([
       api.executions(),
       api.skills(),
       api.approvals(),
+      api.audit(),
       api.schedules(),
       api.collaboration(),
       api.chiefOfStaffConfig(),
@@ -50,6 +52,7 @@ export function OperationsPanel({ onClose }: { onClose: () => void }) {
     setExecutions(executionData.executions);
     setSkills(skillData.skills);
     setApprovals(approvalData.approvals);
+    setAuditEvents(auditData.events);
     setSchedules(scheduleData.schedules);
     setWorkflowRuns(scheduleData.runs);
     setWorkflowTemplates(workflowData.workflows);
@@ -327,6 +330,18 @@ export function OperationsPanel({ onClose }: { onClose: () => void }) {
           <Button size="sm" variant="primary" onClick={() => void saveMemory()}>Save</Button>
         </div>
         <textarea value={memoryContent} onChange={(event) => setMemoryContent(event.target.value)} className={`${inputClass} mt-2 min-h-28 resize-y`} placeholder="Markdown memory…" />
+      </section>
+
+      <section className="mt-7">
+        <h3 className="text-[12.5px] font-medium text-mute">Audit log</h3>
+        <div className="mt-2 space-y-1">
+          {auditEvents.slice(0, 20).map((event) => (
+            <p key={event.id} className="rounded-xl bg-raised px-3 py-2 text-[12px] text-mute">
+              {event.type} · {new Date(event.createdAt).toLocaleString()}
+            </p>
+          ))}
+          {!auditEvents.length && <p className="text-[13px] text-mute">No audit events recorded yet.</p>}
+        </div>
       </section>
 
       <section className="mt-7">

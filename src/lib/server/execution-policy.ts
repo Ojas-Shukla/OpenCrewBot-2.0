@@ -138,8 +138,91 @@ export function mayAutoApprove(
   mode: "ask" | "controlled" | "full",
   controlledTools: string[],
   toolName: string,
+  args?: unknown,
+  actionsThisTurn = 0,
 ): boolean {
-  return mode === "full" || (mode === "controlled" && controlledTools.includes(toolName));
+  if (mode === "full") return true;
+  if (mode !== "controlled" || !controlledTools.includes(toolName) || actionsThisTurn >= 5) return false;
+  return withinControlledAccessLimits(args);
+}
+
+export function toolPermissionCategory(toolName: string): "read" | "edit" | "execute" | "mcp" | "other" {
+  if (["skill_list", "ask_user"].includes(toolName)) return "read";
+  if (["web_search", "read_page", "crawl_site"].includes(toolName)) return "mcp";
+  if (toolName === "execute_typescript" || toolName.startsWith("browser_")) return "execute";
+  if (["skill_load", "memory_add", "memory_edit"].includes(toolName)) return "edit";
+  if (toolName.startsWith("COMPOSIO_") || toolName.startsWith("mcp_")) return "mcp";
+  return "other";
+}
+
+export function withinControlledAccessLimits(args: unknown): boolean {
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(args ?? {});
+  } catch {
+    return false;
+  }
+  if (serialized.length > 4_000) return false;
+
+  const sensitiveArgument = /(amount|total|price|cost|budget|quantity|recipient|destination|url|uri|host|domain|channel|account|target|path)/;
+  const inspect = (value: unknown, depth: number): boolean => {
+    if (depth > 6) return false;
+    if (typeof value === "string") return value.length <= 1_000;
+    if (Array.isArray(value)) return value.length <= 20 && value.every((item) => inspect(item, depth + 1));
+    if (value && typeof value === "object") {
+      return Object.entries(value).every(([key, item]) => {
+        const normalizedKey = key.toLowerCase().replace(/[_-]/g, "");
+        return !sensitiveArgument.test(normalizedKey) && !["to", "cc", "bcc"].includes(normalizedKey) && inspect(item, depth + 1);
+      });
+    }
+    return true;
+  };
+  return inspect(args, 0);
+}
+
+export function redactSensitiveValue(value: unknown): string {
+  const secretKey = /(?:token|secret|password|passwd|authorization|api[_-]?key|credential|private[_-]?key)/i;
+  const redact = (item: unknown): unknown => {
+    if (Array.isArray(item)) return item.map(redact);
+    if (item && typeof item === "object") {
+      return Object.fromEntries(
+        Object.entries(item).map(([key, child]) => [key, secretKey.test(key) ? "[REDACTED]" : redact(child)]),
+      );
+    }
+    if (typeof item === "string") {
+      const trimmed = item.trim();
+      if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+        try {
+          const parsed: unknown = JSON.parse(trimmed);
+          if (parsed && typeof parsed === "object") return redact(parsed);
+        } catch {
+          // Keep the text fallback for non-JSON tool arguments.
+        }
+      }
+      return item
+        .replace(/(["']?)(api[_-]?key|token|password|secret|authorization)(["']?)(\s*[:=]\s*)(["']?)(?:Bearer\s+)?[^\s,"'}]+/gi, "$1$2$3$4$5[REDACTED]")
+        .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/-]+=*/gi, "$1[REDACTED]");
+    }
+    return item;
+  };
+  try {
+    const safe = redact(value);
+    return (typeof safe === "string" ? safe : JSON.stringify(safe) ?? "").slice(0, 4_000);
+  } catch {
+    return "[REDACTED: preview unavailable]";
+  }
+}
+
+export async function applyApprovalDecision<T>(
+  resolution: "allow_once" | "allow_always" | "reject" | "expired" | "cancelled",
+  execute: () => Promise<T>,
+  decline: () => Promise<void>,
+): Promise<T | undefined> {
+  if (resolution === "reject" || resolution === "expired" || resolution === "cancelled") {
+    await decline();
+    return undefined;
+  }
+  return execute();
 }
 
 export interface StructuredReviewFindings {

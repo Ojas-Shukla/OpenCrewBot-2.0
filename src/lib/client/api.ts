@@ -18,6 +18,7 @@ import type {
   WorkflowTemplate,
   ScheduledWorkflow,
   CollaborationRecord,
+  AuditEvent,
 } from "@/lib/shared/types";
 
 async function call<T>(path: string, init?: RequestInit & { json?: unknown }): Promise<T> {
@@ -85,6 +86,7 @@ export const api = {
     call<{ bot: Bot }>("/api/bots/factory", { method: "POST", json: { instruction, name, model } }),
   skills: () => call<{ skills: ReusableSkill[] }>("/api/skills"),
   approvals: () => call<{ approvals: ApprovalRequest[] }>("/api/approvals"),
+  audit: () => call<{ events: AuditEvent[] }>("/api/audit"),
   resolveApproval: (id: string, resolution: "allow_once" | "allow_always" | "reject") =>
     call<{ approval: ApprovalRequest }>(`/api/approvals/${id}`, { method: "POST", json: { resolution } }),
   workflows: () => call<{ workflows: WorkflowTemplate[] }>("/api/workflows"),

@@ -378,6 +378,10 @@ export async function saveApprovalRequest(request: ApprovalRequest): Promise<voi
     sql: "INSERT INTO approval_requests (id, status, created_at, data) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET status = excluded.status, data = excluded.data",
     args: [request.id, request.status, request.createdAt, JSON.stringify(request)],
   });
+  await updateTaskApproval(client, request);
+}
+
+async function updateTaskApproval(client: DatabaseClient, request: ApprovalRequest): Promise<void> {
   if (!request.taskId) return;
   const rows = await client.execute({ sql: "SELECT data FROM execution_tasks WHERE id = ?", args: [request.taskId] });
   if (!rows.rows[0]) return;
@@ -396,6 +400,17 @@ export async function saveApprovalRequest(request: ApprovalRequest): Promise<voi
     sql: "UPDATE execution_tasks SET data = ? WHERE id = ?",
     args: [JSON.stringify(task), task.id],
   });
+}
+
+export async function transitionPendingApproval(request: ApprovalRequest): Promise<boolean> {
+  const client = await db();
+  const result = await client.execute({
+    sql: "UPDATE approval_requests SET status = ?, data = ? WHERE id = ? AND status = 'pending'",
+    args: [request.status, JSON.stringify(request), request.id],
+  });
+  if (result.rowsAffected === 0) return false;
+  await updateTaskApproval(client, request);
+  return true;
 }
 
 export async function getApprovalRequest(id: string): Promise<ApprovalRequest | null> {

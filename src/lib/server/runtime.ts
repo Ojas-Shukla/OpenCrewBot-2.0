@@ -10,9 +10,9 @@ import { Memory } from "@mastra/memory";
 import { randomUUID } from "node:crypto";
 import type { Bot, ChatMessage, ConversationId, Part, RouteNote } from "@/lib/shared/types";
 import { MASTRA_DB_URL, OWNER_ID, isMock } from "./config";
-import { conversationGeneration, getApprovalRequest, getBot, listApprovalRequests, listSkills, saveApprovalRequest, saveBot, saveMessage, writeAuditEvent } from "./db";
+import { conversationGeneration, getApprovalRequest, getBot, listApprovalRequests, listSkills, saveBot, saveMessage, transitionPendingApproval, writeAuditEvent } from "./db";
 import { createApprovalRequest } from "./approvals";
-import { mayAutoApprove } from "./execution-policy";
+import { applyApprovalDecision, mayAutoApprove, redactSensitiveValue } from "./execution-policy";
 import { publish } from "./bus";
 import { costUsd, findModel, resolveModelConfiguration } from "./models";
 import { createMockModel } from "./mock-model";
@@ -229,6 +229,7 @@ class TurnFolder {
   private toolPart = new Map<string, number>();
   private input = 0;
   private output = 0;
+  private controlledActions = 0;
   private resolveDone!: (m: ChatMessage) => void;
   readonly done = new Promise<ChatMessage>((r) => (this.resolveDone = r));
   finished = false;
@@ -302,6 +303,12 @@ class TurnFolder {
         const { label, detail } = toolLabel(event.toolName, event.args);
         this.message.parts.push({ kind: "tool", toolCallId: event.toolCallId, name: event.toolName, label, detail, status: "running" });
         this.toolPart.set(event.toolCallId, this.message.parts.length - 1);
+        void writeAuditEvent({
+          id: randomUUID(),
+          type: "tool.started",
+          createdAt: new Date().toISOString(),
+          data: { botId: this.bot.id, conversationId: this.message.conversationId, toolName: event.toolName, args: redactSensitiveValue(event.args) },
+        }).catch((error) => console.error("[audit]", error));
         this.emit(true);
         break;
       }
@@ -314,6 +321,15 @@ class TurnFolder {
           part = this.tool(event.toolCallId);
         }
         part!.status = "awaiting-approval";
+        part!.preview = redactSensitiveValue(event.args);
+        const controlled = mayAutoApprove(
+          this.bot.approval,
+          this.bot.controlledTools ?? [],
+          event.toolName,
+          event.args,
+          this.controlledActions,
+        );
+        if (controlled && this.bot.approval === "controlled") this.controlledActions += 1;
         void (async () => {
           const approval = await createApprovalRequest({
             botId: this.bot.id,
@@ -323,25 +339,38 @@ class TurnFolder {
             toolName: event.toolName,
             toolCallId: event.toolCallId,
             action: part!.label,
-            preview: typeof event.args === "string" ? event.args : JSON.stringify(event.args ?? {}).slice(0, 4000),
+            preview: redactSensitiveValue(event.args),
           });
           const session = state.sessions.get(key(this.message.conversationId, this.bot.id));
           if (!session) throw new Error("Approval arrived after its session was closed.");
-          const controlled = mayAutoApprove(this.bot.approval, this.bot.controlledTools ?? [], event.toolName);
           if (controlled) {
             const resolvedAt = new Date().toISOString();
-            await saveApprovalRequest({ ...approval, status: "approved", resolution: "allow_once", resolvedAt });
-            await writeAuditEvent({ id: randomUUID(), type: "approval.resolved", createdAt: resolvedAt, data: { ...approval, status: "approved", resolution: "allow_once" } });
-            await session.respondToToolApproval({ toolCallId: event.toolCallId, decision: "approve" });
+            const resolved = { ...approval, status: "approved" as const, resolution: "allow_once" as const, resolvedAt };
+            if (!await transitionPendingApproval(resolved)) {
+              await applyApprovalDecision(
+                "reject",
+                async () => {},
+                async () => { await session.respondToToolApproval({ toolCallId: event.toolCallId, decision: "decline" }); },
+              );
+              return;
+            }
+            await writeAuditEvent({ id: randomUUID(), type: "approval.resolved", createdAt: resolvedAt, data: resolved });
+            await applyApprovalDecision(
+              "allow_once",
+              async () => { await session.respondToToolApproval({ toolCallId: event.toolCallId, decision: "approve" }); },
+              async () => { await session.respondToToolApproval({ toolCallId: event.toolCallId, decision: "decline" }); },
+            );
           } else {
             const timeoutMs = Number(process.env.APPROVAL_TIMEOUT_MS) || 15 * 60 * 1000;
             setTimeout(async () => {
               const current = await getApprovalRequest(approval.id);
               if (current && current.status === "pending") {
                 const resolvedAt = new Date().toISOString();
-                await saveApprovalRequest({ ...current, status: "expired", resolvedAt });
-                await writeAuditEvent({ id: randomUUID(), type: "approval.expired", createdAt: resolvedAt, data: current });
-                await expireApproval(this.message.conversationId, this.bot.id, event.toolCallId);
+                const expired = { ...current, status: "expired" as const, resolvedAt };
+                if (await transitionPendingApproval(expired)) {
+                  await writeAuditEvent({ id: randomUUID(), type: "approval.expired", createdAt: resolvedAt, data: expired });
+                  await expireApproval(this.message.conversationId, this.bot.id, event.toolCallId);
+                }
               }
             }, timeoutMs);
           }
@@ -367,6 +396,12 @@ class TurnFolder {
         part.status = event.denied ? "denied" : event.isError ? "error" : "done";
         part.preview = toolPreview(event.result);
         part.sources = toolSources(event.result);
+        void writeAuditEvent({
+          id: randomUUID(),
+          type: event.denied ? "tool.denied" : event.isError ? "tool.failed" : "tool.completed",
+          createdAt: new Date().toISOString(),
+          data: { botId: this.bot.id, conversationId: this.message.conversationId, toolName: part.name, preview: part.preview },
+        }).catch((error) => console.error("[audit]", error));
         this.emit(true);
         break;
       }
@@ -515,38 +550,59 @@ export async function respondToApproval(
   always = false,
 ) {
   const session = state.sessions.get(key(conversationId, botId));
-  if (!session) throw new Error("That request is no longer waiting. The bot may have restarted.");
-  await session.respondToToolApproval({ toolCallId, decision: approve ? "approve" : "decline" });
   const pending = (await listApprovalRequests()).find((request) =>
     request.conversationId === conversationId && request.botId === botId && request.toolCallId === toolCallId && request.status === "pending",
   );
-  if (pending) {
-    if (always && approve) {
-      const bot = await getBot(botId);
-      if (bot) {
-        const controlled = new Set(bot.controlledTools ?? []);
-        controlled.add(pending.toolName);
-        bot.controlledTools = Array.from(controlled);
-        if (bot.approval === "ask") {
-          bot.approval = "controlled";
-        }
-        await saveBot(bot);
-        await resetBot(bot.id);
-      }
-    }
-    const resolvedAt = new Date().toISOString();
-    const status = approve ? "approved" : "rejected";
-    const resolution = approve ? (always ? "allow_always" : "allow_once") : "reject";
-    await saveApprovalRequest({ ...pending, status, resolution, resolvedAt });
-    await writeAuditEvent({ id: randomUUID(), type: "approval.resolved", createdAt: resolvedAt, data: { ...pending, status, resolution } });
+  if (!pending) throw new Error("That approval request is no longer pending.");
+  if (approve && !session) throw new Error("That request is no longer waiting. The bot may have restarted.");
+
+  const resolution: "allow_once" | "allow_always" | "reject" = approve ? (always ? "allow_always" : "allow_once") : "reject";
+  const resolvedAt = new Date().toISOString();
+  const resolved = {
+    ...pending,
+    status: approve ? "approved" as const : "rejected" as const,
+    resolution,
+    resolvedAt,
+  };
+  if (!await transitionPendingApproval(resolved)) {
+    throw new Error("That approval request was already resolved.");
   }
+  try {
+    await writeAuditEvent({ id: randomUUID(), type: "approval.resolved", createdAt: resolvedAt, data: resolved });
+  } catch (error) {
+    console.error("[audit]", error);
+  }
+
+  let resetAfterDecision = false;
+  if (always && approve) {
+    const bot = await getBot(botId);
+    if (bot) {
+      const controlled = new Set(bot.controlledTools ?? []);
+      controlled.add(pending.toolName);
+      bot.controlledTools = Array.from(controlled);
+      if (bot.approval === "ask") bot.approval = "controlled";
+      await saveBot(bot);
+      resetAfterDecision = true;
+    }
+  }
+
+  await applyApprovalDecision(
+    resolution,
+    async () => { await session!.respondToToolApproval({ toolCallId, decision: "approve" }); },
+    async () => { await session?.respondToToolApproval({ toolCallId, decision: "decline" }); },
+  );
+  if (resetAfterDecision) await resetBot(botId);
 }
 
 export async function expireApproval(conversationId: ConversationId, botId: string, toolCallId: string) {
   const session = state.sessions.get(key(conversationId, botId));
   if (session) {
     try {
-      await session.respondToToolApproval({ toolCallId, decision: "decline" });
+      await applyApprovalDecision(
+        "expired",
+        async () => {},
+        async () => { await session.respondToToolApproval({ toolCallId, decision: "decline" }); },
+      );
     } catch {
       // ignore
     }
@@ -574,6 +630,32 @@ export async function answerQuestion(conversationId: ConversationId, botId: stri
 
 export async function stopConversation(conversationId: ConversationId) {
   state.stopEpoch.set(conversationId, (state.stopEpoch.get(conversationId) ?? 0) + 1);
+  const pendingApprovals = (await listApprovalRequests()).filter(
+    (request) => request.conversationId === conversationId && request.status === "pending",
+  );
+  for (const approval of pendingApprovals) {
+    const resolvedAt = new Date().toISOString();
+    const cancelled = { ...approval, status: "cancelled" as const, resolution: "reject" as const, resolvedAt };
+    if (!await transitionPendingApproval(cancelled)) continue;
+    try {
+      await writeAuditEvent({ id: randomUUID(), type: "approval.cancelled", createdAt: resolvedAt, data: cancelled });
+    } catch (error) {
+      console.error("[audit]", error);
+    }
+    const session = state.sessions.get(key(conversationId, approval.botId));
+    const toolCallId = approval.toolCallId;
+    if (session && toolCallId) {
+      try {
+        await applyApprovalDecision(
+          "cancelled",
+          async () => {},
+          async () => { await session.respondToToolApproval({ toolCallId, decision: "decline" }); },
+        );
+      } catch (error) {
+        console.error("[approval-cancel]", error);
+      }
+    }
+  }
   for (const [k, session] of state.sessions) {
     if (!k.startsWith(`${conversationId}|`)) continue;
     const folder = state.folders.get(k);

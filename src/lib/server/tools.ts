@@ -13,6 +13,7 @@ import { keys } from "./config";
 import { mcpServerNames } from "./connectors";
 import { listSkills } from "./db";
 import { loadSkillForBot } from "./skills";
+import { redactSensitiveValue, toolPermissionCategory } from "./execution-policy";
 
 export const CODE_MODE_TOOL = "execute_typescript";
 
@@ -131,14 +132,14 @@ export function buildTools(bot: Bot): BotToolset {
   Object.assign(tools, skillTools(bot.id));
   capabilities.push("Dynamically discover and load specialized skills (skill_load, skill_list) from the workforce ecosystem.");
 
-  // Code mode QuickJS isolate: pre-registered in toolset so dynamically loaded skills can invoke it immediately in the exact same turn
-  const reachable = { ...tools };
-  const codeMode = createCodeMode({ tools: reachable, timeout: 60_000 }, new QuickJsCodeModeTransport({ memoryLimitMb: 128 }));
+  // Keep the isolate free of external/action tools so a single Code Mode approval
+  // cannot be used to bypass per-tool approval gates.
+  const codeMode = createCodeMode({ tools: {}, timeout: 60_000 }, new QuickJsCodeModeTransport({ memoryLimitMb: 128 }));
   tools[CODE_MODE_TOOL] = codeMode.tool;
   if (bot.tools.codeMode) {
     instructions.push(codeMode.instructions);
     capabilities.push(
-      `Run TypeScript with ${CODE_MODE_TOOL} when a question needs several tool calls, filtering, or exact arithmetic; call the other tools from inside it with Promise.all.`,
+      `Run isolated TypeScript with ${CODE_MODE_TOOL} for calculations and data transforms. It cannot call other tools; invoke external tools directly so their permissions and approvals apply.`,
     );
   }
 
@@ -152,28 +153,8 @@ export function buildTools(bot: Bot): BotToolset {
   return { tools, instructions, capabilities };
 }
 
-/** Which approval policy a tool falls under. Read and memory tools never ask;
- * acting in the browser does, unless the bot has Full access. */
-/** MCP tool names that only look things up. A heuristic over the tool's own name:
- * anything that doesn't read clearly as a lookup asks first. */
-const READ_ONLY_VERB = /^(get|list|search|read|fetch|find|view|show|describe|lookup|query)(_|$)/;
-
 export function toolCategory(toolName: string): ToolCategory | null {
-  if (toolName.startsWith("skill_")) return "read";
-  if (["web_search", "read_page", "crawl_site", "ask_user", CODE_MODE_TOOL].includes(toolName)) return "read";
-  // Composio: looking up actions is free; running them ("multi execute", the remote workbench) asks.
-  if (toolName.startsWith("COMPOSIO_")) {
-    return /SEARCH_TOOLS|GET_TOOL_SCHEMAS|MANAGE_CONNECTIONS/.test(toolName) ? "read" : "mcp";
-  }
-  if (toolName.startsWith("mcp_")) {
-    const action = toolName.split("_").slice(2).join("_");
-    return READ_ONLY_VERB.test(action) ? "read" : "mcp";
-  }
-  if (toolName.startsWith("memory_")) return "edit";
-  if (toolName.startsWith("browser_")) {
-    return /snapshot|screenshot|scroll|wait|tabs|close|get_|read|extract|console/.test(toolName) ? "read" : "execute";
-  }
-  return "other";
+  return toolPermissionCategory(toolName);
 }
 
 // ── how tool calls look in chat ─────────────────────────────────────────
@@ -250,13 +231,13 @@ export function toolSources(result: unknown): Source[] | undefined {
 
 export function toolPreview(result: unknown): string | undefined {
   if (result === undefined || result === null) return undefined;
-  if (typeof result === "string") return result.slice(0, 400);
+  if (typeof result === "string") return redactSensitiveValue(result).slice(0, 400);
   const r = result as Record<string, unknown>;
-  if (typeof r.answer === "string" && r.answer) return r.answer.slice(0, 400);
-  if (typeof r.error === "string") return r.error.slice(0, 400);
-  if (typeof r.reason === "string") return r.reason.slice(0, 400);
+  if (typeof r.answer === "string" && r.answer) return redactSensitiveValue(r.answer).slice(0, 400);
+  if (typeof r.error === "string") return redactSensitiveValue(r.error).slice(0, 400);
+  if (typeof r.reason === "string") return redactSensitiveValue(r.reason).slice(0, 400);
   try {
-    return JSON.stringify(result).slice(0, 400);
+    return redactSensitiveValue(result).slice(0, 400);
   } catch {
     return undefined;
   }

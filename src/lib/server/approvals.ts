@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { ApprovalRequest } from "@/lib/shared/types";
-import { getApprovalRequest, getBot, listApprovalRequests, saveApprovalRequest, saveBot, writeAuditEvent } from "./db";
+import { getApprovalRequest, getBot, listApprovalRequests, saveApprovalRequest, saveBot, transitionPendingApproval, writeAuditEvent } from "./db";
 import { InputError } from "./errors";
+import { redactSensitiveValue } from "./execution-policy";
 
 export const DEFAULT_APPROVAL_EXPIRY_MS = 15 * 60 * 1000;
 
@@ -36,8 +37,12 @@ export async function sweepExpiredApprovals(): Promise<ApprovalRequest[]> {
         status: "expired",
         resolvedAt,
       };
-      await saveApprovalRequest(updated);
-      await writeAuditEvent({ id: randomUUID(), type: "approval.expired", createdAt: resolvedAt, data: updated });
+      if (!await transitionPendingApproval(updated)) continue;
+      try {
+        await writeAuditEvent({ id: randomUUID(), type: "approval.expired", createdAt: resolvedAt, data: updated });
+      } catch (error) {
+        console.error("[audit]", error);
+      }
       if (item.conversationId && item.botId && item.toolCallId) {
         try {
           const runtime = await import("./runtime");
@@ -50,6 +55,20 @@ export async function sweepExpiredApprovals(): Promise<ApprovalRequest[]> {
     }
   }
   return expired;
+}
+
+export async function cancelPendingApprovalsAfterRestart(): Promise<void> {
+  for (const item of await listApprovalRequests(10_000)) {
+    if (item.status !== "pending" || !item.conversationId || !item.toolCallId) continue;
+    const resolvedAt = new Date().toISOString();
+    const cancelled = { ...item, status: "cancelled" as const, resolution: "reject" as const, resolvedAt };
+    if (!await transitionPendingApproval(cancelled)) continue;
+    try {
+      await writeAuditEvent({ id: randomUUID(), type: "approval.cancelled", createdAt: resolvedAt, data: cancelled });
+    } catch (error) {
+      console.error("[audit]", error);
+    }
+  }
 }
 
 export async function resolveApprovalRequest(
@@ -71,6 +90,18 @@ export async function resolveApprovalRequest(
     );
     const current = await getApprovalRequest(id);
     if (current && current.status !== "pending") return current;
+    throw new InputError("The approval request could not be resolved.");
+  }
+
+  const resolvedAt = new Date().toISOString();
+  const resolved: ApprovalRequest = {
+    ...request,
+    status: resolution === "reject" ? "rejected" : "approved",
+    resolvedAt,
+    resolution,
+  };
+  if (!await transitionPendingApproval(resolved)) {
+    throw new InputError("This approval request has already been resolved.");
   }
 
   if (resolution === "allow_always") {
@@ -83,24 +114,17 @@ export async function resolveApprovalRequest(
         bot.approval = "controlled";
       }
       await saveBot(bot);
-      const runtime = await import("./runtime");
-      await runtime.resetBot(bot.id);
     }
   }
 
-  const resolvedAt = new Date().toISOString();
-  const resolved: ApprovalRequest = {
-    ...request,
-    status: resolution === "reject" ? "rejected" : "approved",
-    resolvedAt,
-    resolution,
-  };
-  await saveApprovalRequest(resolved);
   await writeAuditEvent({ id: randomUUID(), type: "approval.resolved", createdAt: resolvedAt, data: resolved });
   return resolved;
 }
 
 export async function approvals() {
   await sweepExpiredApprovals();
-  return listApprovalRequests();
+  return (await listApprovalRequests()).map((request) => ({
+    ...request,
+    preview: redactSensitiveValue(request.preview),
+  }));
 }

@@ -17,6 +17,7 @@ import { startWorkflowScheduler } from "./workflows";
 import { recoverInterruptedExecutions } from "./execution";
 import { planAndExecute, shouldCreateChatExecution } from "./chief-of-staff";
 import { MAX_ROOM_MEMBERS } from "./execution-policy";
+import { cancelPendingApprovalsAfterRestart } from "./approvals";
 
 export { InputError };
 
@@ -27,6 +28,7 @@ const g = globalThis as unknown as { __opencrewbotBoot?: Promise<void> };
 export function boot(): Promise<void> {
   g.__opencrewbotBoot ??= (async () => {
     await sweepInterrupted();
+    await cancelPendingApprovalsAfterRestart();
     await seed();
     await seedSkills();
     await recoverInterruptedRoomRuns();

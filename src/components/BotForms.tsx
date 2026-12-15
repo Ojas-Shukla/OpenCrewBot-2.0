@@ -188,9 +188,9 @@ export function BotForm({ bot, onDone }: { bot?: Bot; onDone?: (bot: Bot) => voi
             value={form.approval}
             onChange={(v) => set("approval", v)}
             options={[
-              { value: "ask", label: "Ask first", hint: "Browser actions wait for your OK." },
-              { value: "controlled", label: "Controlled", hint: "Pre-approved actions run within limits." },
-              { value: "full", label: "Full access", hint: "Acts without asking." },
+              { value: "ask", label: "Ask first", hint: "External, editing, code and unknown tools wait for approval." },
+              { value: "controlled", label: "Controlled", hint: "Allowlisted tools auto-run within per-action and per-turn limits." },
+              { value: "full", label: "Full access", hint: "Permitted tools act without asking." },
             ]}
           />
         </Field>
@@ -202,7 +202,7 @@ export function BotForm({ bot, onDone }: { bot?: Bot; onDone?: (bot: Bot) => voi
               onChange={(event) => set("controlledTools", event.target.value.split(",").map((tool) => tool.trim()).filter(Boolean))}
               placeholder="Exact runtime tool names, comma separated"
             />
-            <p className="mt-1 text-[12px] text-mute">Every other action waits for explicit approval.</p>
+            <p className="mt-1 text-[12px] text-mute">Exact tool names only. Automatic actions are capped at 5 per turn, 4 KB of arguments, 1,000 characters per string, 20 array items and 6 nested levels. Anything outside those bounds asks first.</p>
           </Field>
         )}
 
