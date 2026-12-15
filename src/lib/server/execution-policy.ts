@@ -1,3 +1,35 @@
+import type { RoomRun, RoomRunTask, RouteNote } from "@/lib/shared/types";
+
+export const MAX_ROOM_MEMBERS = 8;
+export const MAX_ROOM_TURNS = 16;
+export const MAX_ROOM_HANDOFF_DEPTH = 2;
+
+export function canScheduleRoomFollowUp(depth: number): boolean {
+  return depth < MAX_ROOM_HANDOFF_DEPTH;
+}
+
+export function enqueueRoomTask(run: RoomRun, task: RoomRunTask, route?: RouteNote): boolean {
+  if (run.tasks.length >= MAX_ROOM_TURNS || run.tasks.some((existing) => existing.id === task.id)) return false;
+  if (route) task.route = route;
+  run.tasks.push(task);
+  return true;
+}
+
+export function classifyRoomRequest(text: string): "question" | "verification" | "handoff" {
+  if (/\b(?:verify|fact[- ]?check|fact check|audit|check)\b/i.test(text)) return "verification";
+  return text.includes("?") ? "question" : "handoff";
+}
+
+export function recoverInterruptedRoomRun(run: RoomRun): RoomRun | null {
+  if (run.status !== "running" && run.status !== "queued") return null;
+  for (const task of run.tasks) {
+    if (task.status === "running") task.status = "pending";
+  }
+  run.status = "queued";
+  run.updatedAt = new Date().toISOString();
+  return run;
+}
+
 export interface RetryResult<T> {
   success: boolean;
   value?: T;
@@ -90,7 +122,7 @@ export function mayAutoApprove(
 }
 
 export interface StructuredReviewFindings {
-  verdict: "challenge" | "verified";
+  verdict: "challenge" | "verified" | "inconclusive";
   targetBotId?: string;
   targetBotHandle?: string;
   claimsAudited: string[];
@@ -120,7 +152,19 @@ export function parseReviewFindings(
     return members.find((m) => m.id === ref || m.handle.toLowerCase() === clean || m.name.toLowerCase() === clean);
   };
 
-  if (parsed && (parsed.verdict === "challenge" || parsed.verdict === "verified")) {
+  if (
+    parsed &&
+    (parsed.verdict === "challenge" || parsed.verdict === "verified" || parsed.verdict === "inconclusive") &&
+    typeof parsed.evidenceAssessment === "string" &&
+    parsed.evidenceAssessment.trim() &&
+    Array.isArray(parsed.claimsAudited) &&
+    Array.isArray(parsed.materialDefects) &&
+    typeof parsed.confidence === "number" &&
+    Number.isFinite(parsed.confidence) &&
+    parsed.confidence >= 0 &&
+    parsed.confidence <= 1 &&
+    (parsed.verdict !== "verified" || (parsed.claimsAudited.length > 0 && parsed.materialDefects.length === 0))
+  ) {
     const targetBot = findBot(parsed.targetBotHandle) || findBot(parsed.targetBotId);
     return {
       verdict: parsed.verdict,
@@ -130,42 +174,21 @@ export function parseReviewFindings(
       evidenceAssessment: String(parsed.evidenceAssessment || "").trim(),
       materialDefects: Array.isArray(parsed.materialDefects) ? parsed.materialDefects.map(String) : [],
       recommendations: parsed.recommendations ? String(parsed.recommendations).trim() : undefined,
-      confidence: typeof parsed.confidence === "number" ? parsed.confidence : 0.9,
+      confidence: parsed.confidence,
     };
   }
 
-  const verdictMatch = text.match(/\bverdict\s*:\s*(challenge|verified)\b/i);
-  const isExplicitChallenge = verdictMatch
-    ? verdictMatch[1].toLowerCase() === "challenge"
-    : Boolean(text.match(/\[CHALLENGE\]|\b(?:challenge|contradiction|dispute|discrepancy|material defect|refute|unsupported claim)\b/i));
-
-  const defects: string[] = [];
-  const defectMatch = text.match(/(?:material defects|defects|issues|contradictions)\s*:\s*([\s\S]*?)(?:\n\n|\n[A-Z]|$)/i);
-  if (defectMatch) {
-    defects.push(...defectMatch[1].split(/\n[-*•]\s*/).map((s) => s.trim()).filter(Boolean));
-  }
-
-  const claims: string[] = [];
-  const claimsMatch = text.match(/(?:claims audited|audited claims|claims)\s*:\s*([\s\S]*?)(?:\n\n|\n[A-Z]|$)/i);
-  if (claimsMatch) {
-    claims.push(...claimsMatch[1].split(/\n[-*•]\s*/).map((s) => s.trim()).filter(Boolean));
-  }
-
-  const mentionedBot = members.find((m) => text.toLowerCase().includes(`@${m.handle.toLowerCase()}`) || text.toLowerCase().includes(m.name.toLowerCase()));
-
   return {
-    verdict: isExplicitChallenge ? "challenge" : "verified",
-    targetBotId: mentionedBot?.id,
-    targetBotHandle: mentionedBot?.handle,
-    claimsAudited: claims.length ? claims : ["Agent contributions and evidence claims"],
-    evidenceAssessment: text.slice(0, 300).trim(),
-    materialDefects: defects,
-    confidence: isExplicitChallenge ? 0.85 : 0.95,
+    verdict: "inconclusive",
+    claimsAudited: [],
+    evidenceAssessment: "Review output was missing valid structured findings.",
+    materialDefects: [],
+    confidence: 0,
   };
 }
 
 export function isChallengeContent(text: string): boolean {
-  return parseReviewFindings(text, []).verdict === "challenge";
+  return Boolean(text.match(/\[CHALLENGE\]|\b(?:challenge|contradiction|dispute|discrepancy|material defect|refute|unsupported claim)\b/i));
 }
 
 const STOPWORDS = new Set([

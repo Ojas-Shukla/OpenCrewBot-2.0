@@ -16,6 +16,7 @@ import type {
   ReusableSkill,
   WorkflowTemplate,
   CollaborationRecord,
+  RoomRun,
 } from "@/lib/shared/types";
 import { upsertExecutionApproval } from "./execution-policy";
 
@@ -25,7 +26,7 @@ import { upsertExecutionApproval } from "./execution-policy";
 const g = globalThis as unknown as { __opencrewbotDb?: { url: string; schema?: number; client: Promise<DatabaseClient> } };
 
 /** Bump when a table is added, so a hot-reloaded server re-runs the CREATE statements. */
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 async function open(): Promise<DatabaseClient> {
   const db = await createDatabase(APP_DATABASE_URL);
@@ -86,6 +87,10 @@ async function open(): Promise<DatabaseClient> {
         id TEXT PRIMARY KEY, room_id TEXT NOT NULL, created_at TEXT NOT NULL, data TEXT NOT NULL
       )`,
       "CREATE INDEX IF NOT EXISTS collaboration_by_room ON collaboration_records (room_id, created_at)",
+      `CREATE TABLE IF NOT EXISTS room_runs (
+        id TEXT PRIMARY KEY, room_id TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, data TEXT NOT NULL
+      )`,
+      "CREATE INDEX IF NOT EXISTS room_runs_by_status ON room_runs (status, created_at)",
     ],
     "write",
   );
@@ -498,4 +503,23 @@ export async function listCollaborationRecords(roomId?: string, limit = 100): Pr
   const args = roomId ? [roomId, limit] : [limit];
   const rows = await (await db()).execute({ sql, args });
   return rows.rows.map((row) => JSON.parse(String(row.data)) as CollaborationRecord);
+}
+
+export async function saveRoomRun(run: RoomRun): Promise<void> {
+  await (await db()).execute({
+    sql: "INSERT INTO room_runs (id, room_id, status, created_at, data) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET status = excluded.status, data = excluded.data",
+    args: [run.id, run.roomId, run.status, run.createdAt, JSON.stringify(run)],
+  });
+}
+
+export async function getRoomRun(id: string): Promise<RoomRun | null> {
+  const rows = await (await db()).execute({ sql: "SELECT data FROM room_runs WHERE id = ?", args: [id] });
+  return rows.rows[0] ? JSON.parse(String(rows.rows[0].data)) as RoomRun : null;
+}
+
+export async function listRecoverableRoomRuns(): Promise<RoomRun[]> {
+  const rows = await (await db()).execute({
+    sql: "SELECT data FROM room_runs WHERE status IN ('queued', 'running') ORDER BY created_at",
+  });
+  return rows.rows.map((row) => JSON.parse(String(row.data)) as RoomRun);
 }

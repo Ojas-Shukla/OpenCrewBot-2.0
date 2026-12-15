@@ -100,6 +100,8 @@ export interface ChatMessage {
   role: "user" | "bot" | "notice";
   botId?: string;
   executionId?: string;
+  roomRunId?: string;
+  roomTaskId?: string;
   createdAt: string;
   status: MessageStatus;
   parts: Part[];
@@ -308,7 +310,7 @@ export interface ReusableSkill {
   updatedAt: string;
 }
 
-export type CollaborationEventType = "handoff" | "intermediate" | "challenge" | "verification" | "review";
+export type CollaborationEventType = "handoff" | "intermediate" | "question" | "challenge" | "verification_request" | "verification" | "review";
 
 export interface CollaborationRecord {
   id: string;
@@ -319,6 +321,32 @@ export interface CollaborationRecord {
   type: CollaborationEventType;
   content: string;
   status: "open" | "resolved";
+  response?: string;
   createdAt: string;
   resolvedAt?: string;
+}
+
+export type RoomRunStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
+export type RoomTaskKind = "response" | "handoff" | "question" | "verification" | "correction" | "review";
+export type RoomTaskStatus = "pending" | "running" | "completed" | "failed";
+
+export interface RoomRunTask {
+  id: string;
+  botId: string;
+  kind: RoomTaskKind;
+  depth: number;
+  status: RoomTaskStatus;
+  route?: RouteNote;
+  error?: string;
+}
+
+export interface RoomRun {
+  id: string;
+  roomId: string;
+  userMessageId: string;
+  status: RoomRunStatus;
+  tasks: RoomRunTask[];
+  createdAt: string;
+  updatedAt: string;
+  error?: string;
 }

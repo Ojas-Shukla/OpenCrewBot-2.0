@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { nextCronRun, validateCron } from "../src/lib/server/cron.ts";
-import { identifyRelevantSkills, isChallengeContent, isComplexExecutionRequest, mayAutoApprove, parseReviewFindings, readyTasks, recoverInterruptedTask, retryWithFallback, upsertExecutionApproval } from "../src/lib/server/execution-policy.ts";
+import { canScheduleRoomFollowUp, classifyRoomRequest, enqueueRoomTask, identifyRelevantSkills, isChallengeContent, isComplexExecutionRequest, MAX_ROOM_MEMBERS, MAX_ROOM_TURNS, mayAutoApprove, parseReviewFindings, readyTasks, recoverInterruptedRoomRun, recoverInterruptedTask, retryWithFallback, upsertExecutionApproval } from "../src/lib/server/execution-policy.ts";
 
 test("cron parser computes the next UTC run and rejects invalid expressions", () => {
   const from = new Date("2026-11-21T17:13:30.000Z");
@@ -45,6 +45,38 @@ test("interrupted tasks are reopened with a bounded retry count", () => {
     error: "Recovered after an interrupted server process.",
   });
   assert.equal(recoverInterruptedTask({ status: "completed", attempts: 1, maxAttempts: 3 }), null);
+});
+
+test("interrupted room runs resume pending tasks and enforce a hard turn budget", () => {
+  const run = {
+    id: "room-run",
+    roomId: "room-1",
+    userMessageId: "message-1",
+    status: "running",
+    tasks: [
+      { id: "agent-a:response", botId: "agent-a", kind: "response", depth: 0, status: "completed" },
+      { id: "agent-b:handoff", botId: "agent-b", kind: "handoff", depth: 1, status: "running" },
+    ],
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+  assert.equal(recoverInterruptedRoomRun(run).status, "queued");
+  assert.deepEqual(run.tasks.map((task) => task.status), ["completed", "pending"]);
+  assert.equal(enqueueRoomTask(run, { id: "agent-b:handoff", botId: "agent-b", kind: "handoff", depth: 1, status: "pending" }), false);
+
+  run.tasks = Array.from({ length: MAX_ROOM_TURNS }, (_, index) => ({
+    id: `agent-${index}:response`, botId: `agent-${index}`, kind: "response", depth: 0, status: "completed",
+  }));
+  assert.equal(enqueueRoomTask(run, { id: "agent-overflow:handoff", botId: "agent-overflow", kind: "handoff", depth: 1, status: "pending" }), false);
+});
+
+test("room requests distinguish questions, verification requests, and handoffs", () => {
+  assert.equal(classifyRoomRequest("@scout could you check the source?"), "verification");
+  assert.equal(classifyRoomRequest("@atlas can you explain that assumption?"), "question");
+  assert.equal(classifyRoomRequest("@quill draft the summary"), "handoff");
+  assert.equal(MAX_ROOM_MEMBERS, 8);
+  assert.equal(canScheduleRoomFollowUp(1), true);
+  assert.equal(canScheduleRoomFollowUp(2), false);
 });
 
 test("complex chat requests are planned while simple questions stay in chat", () => {
@@ -153,6 +185,10 @@ All claims verified against runtime evidence.
   assert.equal(verifiedFindings.verdict, "verified");
   assert.equal(verifiedFindings.materialDefects.length, 0);
   assert.equal(verifiedFindings.claimsAudited.length, 2);
+
+  assert.equal(parseReviewFindings("The work looks good to me.", members).verdict, "inconclusive");
+  assert.equal(parseReviewFindings('{"verdict":"verified"}', members).verdict, "inconclusive");
+  assert.equal(parseReviewFindings('{"verdict":"verified","claimsAudited":[],"evidenceAssessment":"Looks good","materialDefects":[],"confidence":0.9}', members).verdict, "inconclusive");
 });
 
 test("cron endpoint security enforcement rejects unauthenticated or GET requests", () => {

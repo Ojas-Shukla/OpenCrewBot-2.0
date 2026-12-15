@@ -11,12 +11,12 @@ import { DEFAULT_MODEL } from "./models";
 import { deleteWorkspace, writeMemory } from "./memory-files";
 import { forgetConversation, resetBot, runTurn, runningBots, stopConversation } from "./runtime";
 import { messagePreview } from "@/lib/shared/preview";
-import { roomConversationId, runRoom } from "./rooms";
+import { createRoomRun, recoverInterruptedRoomRuns, roomConversationId, runRoom } from "./rooms";
 import { seedSkills } from "./skills";
 import { startWorkflowScheduler } from "./workflows";
 import { recoverInterruptedExecutions } from "./execution";
 import { planAndExecute } from "./chief-of-staff";
-import { isComplexExecutionRequest } from "./execution-policy";
+import { isComplexExecutionRequest, MAX_ROOM_MEMBERS } from "./execution-policy";
 
 export { InputError };
 
@@ -29,6 +29,7 @@ export function boot(): Promise<void> {
     await sweepInterrupted();
     await seed();
     await seedSkills();
+    await recoverInterruptedRoomRuns();
     await recoverInterruptedExecutions();
     startWorkflowScheduler();
   })();
@@ -203,6 +204,7 @@ async function cleanRoomInput<T extends Partial<RoomInput>>(input: T): Promise<T
   if (input.memberIds) {
     const known = new Set((await store.listBots()).map((b) => b.id));
     input.memberIds = [...new Set(input.memberIds)].filter((id) => known.has(id));
+    if (input.memberIds.length > MAX_ROOM_MEMBERS) throw new InputError(`A room can have at most ${MAX_ROOM_MEMBERS} agents.`);
   }
   return input;
 }
@@ -310,7 +312,10 @@ export async function sendMessage(conversationId: ConversationId, text: string):
 
   // The reply streams over SSE; the request returns as soon as it's queued.
   if (bot) void runTurn({ bot, conversationId, content }).catch(() => {});
-  if (room) void runRoom(room, message).catch(() => {});
+  if (room) {
+    await createRoomRun(room.id, message.id);
+    void runRoom(room, message).catch(() => {});
+  }
   return message;
 }
 

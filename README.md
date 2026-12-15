@@ -49,7 +49,7 @@ The agent factory can generate a bot definition from an instruction and validate
 
 ### Rooms
 
-Put bots in a room and talk to all of them at once. @mention a bot to choose who answers, or `@everyone`. With no mention, an **Auto** room asks [Jev](https://typesafe.ai), TypeSafe's decision model, to pick the best bot in a few hundred milliseconds. If Jev isn't sure, the room's lead answers. A bot can @mention a teammate to hand work on, up to two hops.
+Put bots in a room and talk to all of them at once. Rooms support up to eight agents. @mention a bot to choose who answers, or `@everyone`. With no mention, an **Auto** room asks [Jev](https://typesafe.ai), TypeSafe's decision model, to pick the best bot in a few hundred milliseconds. If Jev isn't sure, the room's lead answers. Agents can hand off work with @mentions, ask a teammate a direct question, and request a verification by asking a named teammate to verify or fact-check a claim. Initial responses run in parallel; follow-up work runs sequentially with a two-hop handoff limit and a 16-turn budget per room message.
 
 <div align="center">
 
@@ -63,7 +63,7 @@ Put bots in a room and talk to all of them at once. @mention a bot to choose who
 
 _One message, three bots. Jev picks Atlas to answer, Atlas hands research to Scout and drafting to Quill. Staged example content._
 
-Room responses can run concurrently. The room records intermediate contributions and hand-offs, then gives a peer a bounded review turn. A review may challenge a contribution and request a correction; model-generated reviews are advisory and are not a guarantee of factual verification.
+Room responses can run concurrently. The room records intermediate contributions, questions, verification requests, challenges and responses. Open requests stay visible in Workforce operations until their addressed agent responds. A peer review may challenge a contribution and request one correction; malformed review output is marked inconclusive rather than verified. Room runs are persisted and resume after a server restart. Model-generated reviews are advisory and are not a guarantee of factual verification.
 
 ### Workforce operations
 
@@ -243,7 +243,7 @@ It assumes one local owner and has no sign-in. To keep it that way, `pnpm dev` a
 | Models | Hugging Face and Groq models; fallback candidates for execution tasks; switch without a restart; tokens and cost on replies |
 | Connections | Composio apps with one-click sign-in, your own MCP servers (GitHub preset), per-bot access, approval for actions |
 | Chat | Streaming Markdown, reasoning, tool steps with sources, Stop, and messages queued while a bot is busy |
-| Rooms | Four seeded rooms, @mentions, `@everyone`, Auto routing with Jev, parallel responses, hand-offs, collaboration records, and a bounded peer-review step |
+| Rooms | Four seeded rooms, up to eight agents, @mentions, `@everyone`, Auto routing with Jev, parallel responses, question/verification requests, bounded hand-offs and turns, persisted recovery, and a peer-review step |
 | Memory | Per-agent `MEMORY.md`, plus shared user, project and room memory; editable in the app, with secret redaction |
 | Approvals | Central approval records, Allow once / Always allow / Deny, expiration, and ask-you question cards |
 | Execution | Chief of Staff planning, task dependencies, parallel ready tasks, retries, cancellation, recovery, task/run history |
@@ -255,7 +255,7 @@ It assumes one local owner and has no sign-in. To keep it that way, `pnpm dev` a
 
 **Current limitations.** Planner fallback uses the configured specialist roster rather than regenerating a plan. Agent generation needs a working model provider; skill definitions are seeded and selection is text-based. Peer review depends on model output and is not a deterministic fact-check. The scheduler worker must remain running, and the app is single-user with no sign-in; keep it on localhost unless you add authentication and deployment protections. Composio, Browserbase, Jev and other live integrations require credentials and separate live verification. The seven assignment business demonstrations have not all been documented as end-to-end acceptance tests.
 
-**Verification.** Run `pnpm exec tsc --noEmit`, `pnpm lint`, and `pnpm test:unit`. `pnpm test:smoke` requires the app to be running at `http://127.0.0.1:3000` (or set `OPENCREWBOT_TEST_URL`). Unit tests cover cron parsing, retry/cancellation policies, interrupted-task recovery, ready-task selection, controlled access, skill matching, review parsing, and cron-auth decision cases. The cron-auth test exercises policy logic, not the HTTP route itself. Mock tests do not prove external integrations work. In the current checkout, `pnpm build` compiles and generates routes, but Next.js stops the command afterward with a security-version warning; the dependency has not been upgraded.
+**Verification.** Run `pnpm exec tsc --noEmit`, `pnpm lint`, and `pnpm test:unit`. `pnpm test:smoke` requires the app to be running at `http://127.0.0.1:3000` (or set `OPENCREWBOT_TEST_URL`). Unit tests cover room request classification, bounded room-run recovery, interrupted-task recovery, review parsing, cron parsing, retries, controlled access, skill matching, and cron-auth decision cases. The cron-auth test exercises policy logic, not the HTTP route itself. Mock tests do not prove external integrations work. In the current checkout, `pnpm build` compiles and generates routes, but Next.js stops the command afterward with a security-version warning; the dependency has not been upgraded.
 
 ### Extending it
 

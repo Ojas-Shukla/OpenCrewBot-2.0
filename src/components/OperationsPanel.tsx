@@ -334,8 +334,12 @@ export function OperationsPanel({ onClose }: { onClose: () => void }) {
         <div className="mt-2 space-y-2">
           {collaboration.slice(0, 20).map((record) => (
             <div key={record.id} className="rounded-2xl bg-raised p-3">
-              <p className="text-[12.5px] font-medium">{record.type} · {record.status}</p>
+              <p className="text-[12.5px] font-medium">
+                {record.type} · {record.status} · {state.bots.find((bot) => bot.id === record.fromBotId)?.name ?? "Former agent"}
+                {record.toBotId && ` → ${state.bots.find((bot) => bot.id === record.toBotId)?.name ?? "Former agent"}`}
+              </p>
               <p className="mt-1 text-[12px] text-mute">{record.content}</p>
+              {record.response && <p className="mt-1 text-[12px]">Response: {record.response}</p>}
             </div>
           ))}
           {!collaboration.length && <p className="text-[13px] text-mute">No structured collaboration records yet.</p>}

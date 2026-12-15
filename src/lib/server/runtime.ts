@@ -233,7 +233,13 @@ class TurnFolder {
   readonly done = new Promise<ChatMessage>((r) => (this.resolveDone = r));
   finished = false;
 
-  constructor(conversationId: ConversationId, bot: Bot, route?: RouteNote, execution?: { runId: string; taskId: string }) {
+  constructor(
+    conversationId: ConversationId,
+    bot: Bot,
+    route?: RouteNote,
+    execution?: { runId: string; taskId: string },
+    roomRun?: { runId: string; taskId: string },
+  ) {
     this.bot = bot;
     this.execution = execution;
     this.message = {
@@ -241,6 +247,8 @@ class TurnFolder {
       conversationId,
       role: "bot",
       botId: bot.id,
+      roomRunId: roomRun?.runId,
+      roomTaskId: roomRun?.taskId,
       createdAt: new Date().toISOString(),
       status: "streaming",
       parts: [],
@@ -423,6 +431,7 @@ export interface TurnRequest {
   content: string;
   route?: RouteNote;
   execution?: { runId: string; taskId: string };
+  roomRun?: { runId: string; taskId: string };
 }
 
 /** Queue one turn for one bot in one conversation and resolve with its reply,
@@ -441,7 +450,7 @@ export function runTurn(request: TurnRequest): Promise<ChatMessage | null> {
   return next;
 }
 
-async function executeTurn({ bot, conversationId, content, route, execution }: TurnRequest): Promise<ChatMessage> {
+async function executeTurn({ bot, conversationId, content, route, execution, roomRun }: TurnRequest): Promise<ChatMessage> {
   const stored = await getBot(bot.id);
   const latest = stored ? { ...stored, model: bot.model !== stored.model ? bot.model : stored.model } : bot;
 
@@ -473,7 +482,7 @@ async function executeTurn({ bot, conversationId, content, route, execution }: T
   }
 
   const k = key(conversationId, latest.id);
-  const folder = new TurnFolder(conversationId, latest, route, execution);
+  const folder = new TurnFolder(conversationId, latest, route, execution, roomRun);
   setRunning(conversationId, latest.id, true);
   state.folders.set(k, folder);
   await saveMessage(folder.message);
