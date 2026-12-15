@@ -5,7 +5,7 @@ import { InputError } from "./errors";
 import { runTurn, stopConversation } from "./runtime";
 import { readSharedMemory } from "./memory-files";
 import { findModel, modelCandidatesForTask } from "./models";
-import { readyTasks, recoverInterruptedTask, retryWithFallback } from "./execution-policy";
+import { executionTaskConversationId, readyTasks, recoverInterruptedTask, retryWithFallback, runTaskWithTimeout } from "./execution-policy";
 
 const activeRuns = new Set<string>();
 
@@ -137,7 +137,7 @@ export async function cancelExecution(id: string): Promise<ExecutionRun> {
       await saveExecutionTask(task);
     }
   }
-  await stopConversation(`execution:${id}`);
+  await Promise.all(tasks.map((task) => stopConversation(executionTaskConversationId(id, task.id))));
   run.status = "cancelled";
   run.completedAt = new Date().toISOString();
   await saveExecutionRun(run);
@@ -254,7 +254,7 @@ export async function executeExecution(id: string): Promise<void> {
           const attemptsBefore = task.attempts;
           const result = await retryWithFallback(modelCandidates, task.maxAttempts - attemptsBefore, async (model) => {
             task.attempts += 1;
-            const conversationId = `execution:${id}`;
+            const conversationId = executionTaskConversationId(id, task.id);
             const routedBot = { ...bot, model };
             const turn = runTurn({
               bot: routedBot,
@@ -264,12 +264,11 @@ export async function executeExecution(id: string): Promise<void> {
             });
             let message: Awaited<ReturnType<typeof runTurn>> | null;
             if (task.timeoutMs) {
-              const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), task.timeoutMs));
-              message = await Promise.race([turn, timeout]);
-              if (!message) {
-                await stopConversation(conversationId);
+              const result = await runTaskWithTimeout(turn, task.timeoutMs, () => stopConversation(conversationId));
+              if (result.timedOut) {
                 return { success: false, error: `Task timed out after ${task.timeoutMs} milliseconds.` };
               }
+              message = result.value;
             } else {
               message = await turn;
             }

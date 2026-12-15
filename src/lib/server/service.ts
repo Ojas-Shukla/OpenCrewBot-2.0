@@ -15,8 +15,8 @@ import { createRoomRun, recoverInterruptedRoomRuns, roomConversationId, runRoom 
 import { seedSkills } from "./skills";
 import { startWorkflowScheduler } from "./workflows";
 import { recoverInterruptedExecutions } from "./execution";
-import { planAndExecute } from "./chief-of-staff";
-import { isComplexExecutionRequest, MAX_ROOM_MEMBERS } from "./execution-policy";
+import { planAndExecute, shouldCreateChatExecution } from "./chief-of-staff";
+import { MAX_ROOM_MEMBERS } from "./execution-policy";
 
 export { InputError };
 
@@ -271,7 +271,7 @@ export async function sendMessage(conversationId: ConversationId, text: string):
     parts: [{ kind: "text", text: content }],
   };
 
-  if (isComplexExecutionRequest(content)) {
+  if (await shouldCreateChatExecution(content)) {
     const { execution, tasks } = await planAndExecute({ instruction: content });
     const bots = await store.listBots();
     const botNames = new Map(bots.map((item) => [item.id, item.name]));

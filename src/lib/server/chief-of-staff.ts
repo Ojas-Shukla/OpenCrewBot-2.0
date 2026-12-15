@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { ExecutionTaskInput } from "@/lib/shared/types";
 import { getSetting, listBots, setSetting } from "./db";
 import { createExecution, executeExecution } from "./execution";
@@ -5,6 +6,28 @@ import { runTurn } from "./runtime";
 import { readSharedMemory } from "./memory-files";
 import { InputError } from "./errors";
 import { configuredHuggingFaceModel } from "./models";
+import { parseExecutionRoutingDecision } from "./execution-policy";
+
+export async function shouldCreateChatExecution(instruction: string, plannerBotId?: string): Promise<boolean> {
+  const bots = await listBots();
+  if (!bots.length) return true;
+  const configured = await getSetting<string>("chiefOfStaffBotId");
+  const planner = bots.find((bot) => bot.id === (plannerBotId || configured)) ?? bots[0];
+  const huggingFaceModel = configuredHuggingFaceModel();
+  const classifier = huggingFaceModel ? { ...planner, model: huggingFaceModel } : planner;
+  const reply = await runTurn({
+    bot: classifier,
+    conversationId: `request-routing:${randomUUID()}`,
+    content: [
+      "Classify the user's request for chat routing. Do not solve it or make a plan.",
+      'Return exactly one JSON object: {"decision":"chat"} for a self-contained answer or {"decision":"execution"} when the request requires coordinated multi-step work, multiple deliverables, or dependent/concurrent tasks.',
+      "When uncertain, choose execution so a task plan is shown rather than silently skipping planning.",
+      `User request:\n${instruction}`,
+    ].join("\n\n"),
+  });
+  const text = reply?.parts.filter((part) => part.kind === "text").map((part) => part.text).join("\n") ?? "";
+  return parseExecutionRoutingDecision(text) !== "chat";
+}
 
 export async function chiefOfStaffConfiguration() {
   const bots = await listBots();

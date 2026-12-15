@@ -8,6 +8,36 @@ export function canScheduleRoomFollowUp(depth: number): boolean {
   return depth < MAX_ROOM_HANDOFF_DEPTH;
 }
 
+export function executionTaskConversationId(runId: string, taskId: string): string {
+  return `execution:${runId}:task:${taskId}`;
+}
+
+export async function runTaskWithTimeout<T>(
+  task: Promise<T>,
+  timeoutMs: number,
+  onTimeout: () => Promise<void>,
+): Promise<{ timedOut: true } | { timedOut: false; value: T }> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const taskOutcome = task.then(
+    (value) => ({ kind: "completed" as const, value }),
+    (error: unknown) => ({ kind: "failed" as const, error }),
+  );
+  const timeout = new Promise<{ kind: "timeout" }>((resolve) => {
+    timer = setTimeout(() => resolve({ kind: "timeout" }), timeoutMs);
+  });
+  try {
+    const outcome = await Promise.race([taskOutcome, timeout]);
+    if (outcome.kind === "timeout") {
+      await onTimeout();
+      return { timedOut: true };
+    }
+    if (outcome.kind === "failed") throw outcome.error;
+    return { timedOut: false, value: outcome.value };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export function enqueueRoomTask(run: RoomRun, task: RoomRunTask, route?: RouteNote): boolean {
   if (run.tasks.length >= MAX_ROOM_TURNS || run.tasks.some((existing) => existing.id === task.id)) return false;
   if (route) task.route = route;
@@ -36,22 +66,13 @@ export interface RetryResult<T> {
   error?: string;
 }
 
-export function isComplexExecutionRequest(text: string): boolean {
-  const content = text.trim();
-  if (!content) return false;
-
-  if (
-    /\b(?:plan|planning|delegate|delegation|coordinate|orchestrate|workflow|workforce|multi[- ]step|step[- ]by[- ]step)\b/i.test(content) ||
-    /\b(?:first.{0,160}\bthen|then.{0,160}\bfinally|after that|next,? (?:then|finally))\b/i.test(content)
-  ) {
-    return true;
+export function parseExecutionRoutingDecision(text: string): "chat" | "execution" | null {
+  try {
+    const parsed = JSON.parse(text.trim()) as { decision?: unknown };
+    return parsed.decision === "chat" || parsed.decision === "execution" ? parsed.decision : null;
+  } catch {
+    return null;
   }
-
-  const listItems = content.split(/\r?\n/).filter((line) => /^\s*(?:\d+[.)]|[-*•])\s+\S/.test(line));
-  if (listItems.length >= 2) return true;
-
-  const actions = content.match(/\b(?:analy[sz]e|audit|benchmark|build|calculate|compare|create|design|develop|draft|evaluate|implement|investigate|map|plan|prepare|research|review|summari[sz]e|test|write)\b/gi) ?? [];
-  return actions.length >= 2 && /\b(?:and|then|before|after|while|once)\b/i.test(content);
 }
 
 export function upsertExecutionApproval<T extends { id: string }>(

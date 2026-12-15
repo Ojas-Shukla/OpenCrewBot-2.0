@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { nextCronRun, validateCron } from "../src/lib/server/cron.ts";
-import { canScheduleRoomFollowUp, classifyRoomRequest, enqueueRoomTask, identifyRelevantSkills, isChallengeContent, isComplexExecutionRequest, MAX_ROOM_MEMBERS, MAX_ROOM_TURNS, mayAutoApprove, parseReviewFindings, readyTasks, recoverInterruptedRoomRun, recoverInterruptedTask, retryWithFallback, upsertExecutionApproval } from "../src/lib/server/execution-policy.ts";
+import { canScheduleRoomFollowUp, classifyRoomRequest, enqueueRoomTask, executionTaskConversationId, identifyRelevantSkills, isChallengeContent, MAX_ROOM_MEMBERS, MAX_ROOM_TURNS, mayAutoApprove, parseExecutionRoutingDecision, parseReviewFindings, readyTasks, recoverInterruptedRoomRun, recoverInterruptedTask, retryWithFallback, runTaskWithTimeout, upsertExecutionApproval } from "../src/lib/server/execution-policy.ts";
 
 test("cron parser computes the next UTC run and rejects invalid expressions", () => {
   const from = new Date("2026-11-21T17:13:30.000Z");
@@ -34,6 +34,20 @@ test("retry does not start fallback attempts after cancellation", async () => {
   }, async () => shouldContinue);
   assert.deepEqual(attempted, ["primary"]);
   assert.equal(result.attempts, 1);
+});
+
+test("task timeout stops only that task conversation", async () => {
+  const stopped = [];
+  const timedOut = await runTaskWithTimeout(new Promise(() => {}), 1, async () => {
+    stopped.push(executionTaskConversationId("run-1", "task-a"));
+  });
+  assert.deepEqual(timedOut, { timedOut: true });
+  assert.deepEqual(stopped, ["execution:run-1:task:task-a"]);
+  assert.notEqual(executionTaskConversationId("run-1", "task-a"), executionTaskConversationId("run-1", "task-b"));
+
+  const completed = await runTaskWithTimeout(Promise.resolve("finished"), 100, async () => stopped.push("unexpected"));
+  assert.deepEqual(completed, { timedOut: false, value: "finished" });
+  assert.equal(stopped.includes("unexpected"), false);
 });
 
 test("interrupted tasks are reopened with a bounded retry count", () => {
@@ -79,11 +93,11 @@ test("room requests distinguish questions, verification requests, and handoffs",
   assert.equal(canScheduleRoomFollowUp(2), false);
 });
 
-test("complex chat requests are planned while simple questions stay in chat", () => {
-  assert.equal(isComplexExecutionRequest("What time is it in Tokyo?"), false);
-  assert.equal(isComplexExecutionRequest("Research three competitors and draft a comparison with recommendations."), true);
-  assert.equal(isComplexExecutionRequest("First audit the API, then implement the fix, and finally test it."), true);
-  assert.equal(isComplexExecutionRequest("Please complete:\n1. Review the design\n2. Write the implementation"), true);
+test("planner routing accepts only explicit structured decisions", () => {
+  assert.equal(parseExecutionRoutingDecision('{"decision":"chat"}'), "chat");
+  assert.equal(parseExecutionRoutingDecision('{"decision":"execution"}'), "execution");
+  assert.equal(parseExecutionRoutingDecision("A simple question"), null);
+  assert.equal(parseExecutionRoutingDecision('{"decision":"maybe"}'), null);
 });
 
 test("execution approval snapshots are updated by request ID", () => {
