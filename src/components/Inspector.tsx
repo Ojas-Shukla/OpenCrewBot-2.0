@@ -181,7 +181,9 @@ function BotDetails({ bot }: { bot: Bot }) {
       <section>
         <h3 className="mb-1.5 px-1 text-[12.5px] font-medium text-faint">Default model</h3>
         <ModelPicker value={bot.model} onChange={switchModel} />
-        {state.status?.mock && <p className="mt-1.5 px-1 text-[12px] text-faint">Mock mode: replies use a scripted model until a model provider is configured.</p>}
+        {state.status && !state.status.keys.huggingFace && !state.status.keys.groq && (
+          <p className="mt-1.5 px-1 text-[12px] text-warn">Configure HUGGINGFACE_API_KEY or GROQ_API_KEY to enable model replies.</p>
+        )}
       </section>
       <Card title="Tools">
         {tools.length ? (

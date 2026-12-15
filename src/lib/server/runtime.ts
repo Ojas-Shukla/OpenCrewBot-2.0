@@ -9,13 +9,12 @@ import { LibSQLStore } from "@mastra/libsql";
 import { Memory } from "@mastra/memory";
 import { randomUUID } from "node:crypto";
 import type { Bot, ChatMessage, ConversationId, Part, RouteNote } from "@/lib/shared/types";
-import { MASTRA_DB_URL, OWNER_ID, isMock } from "./config";
+import { MASTRA_DB_URL, OWNER_ID } from "./config";
 import { conversationGeneration, getApprovalRequest, getBot, listApprovalRequests, listSkills, saveBot, saveMessage, transitionPendingApproval, writeAuditEvent } from "./db";
 import { createApprovalRequest } from "./approvals";
 import { applyApprovalDecision, mayAutoApprove, redactSensitiveValue } from "./execution-policy";
 import { publish } from "./bus";
 import { costUsd, findModel, resolveModelConfiguration } from "./models";
-import { createMockModel } from "./mock-model";
 import { announceLiveView, createSession, releaseSession } from "./browserbase";
 import { buildConnectorTools, connectionsVersion } from "./connectors";
 import { systemPrompt } from "./prompt";
@@ -76,7 +75,6 @@ async function signatureOf(bot: Bot): Promise<string> {
     skillIds: bot.skillIds ?? [],
     connections: bot.connections,
     connectionsVersion: bot.connections.length ? await connectionsVersion() : 0,
-    mock: isMock(),
   });
 }
 
@@ -85,7 +83,7 @@ async function signatureOf(bot: Bot): Promise<string> {
 async function createBrowser(bot: Bot): Promise<MastraBrowser | undefined> {
   if (!bot.tools.browser) return undefined;
   const { AgentBrowser } = await import("@mastra/agent-browser");
-  const model = isMock() ? undefined : await findModel(bot.model);
+  const model = await findModel(bot.model);
   return new AgentBrowser({
     cdpUrl: () => createSession(bot.id),
     scope: "shared",
@@ -122,7 +120,7 @@ async function buildRuntime(bot: Bot): Promise<BotRuntime> {
     id: `bot-${bot.id}`,
     name: bot.name,
     instructions: () => systemPrompt(holder.bot, capabilities, builtIn.instructions),
-    model: isMock() ? createMockModel(bot.name) : () => resolveModelConfiguration(holder.bot.model),
+    model: () => resolveModelConfiguration(holder.bot.model),
     tools: { ...connectors.tools, ...builtIn.tools },
     memory,
   });
@@ -253,7 +251,7 @@ class TurnFolder {
       createdAt: new Date().toISOString(),
       status: "streaming",
       parts: [],
-      model: isMock() ? "mock" : bot.model,
+      model: bot.model,
       route,
     };
   }
@@ -445,12 +443,8 @@ class TurnFolder {
         p.status = status === "stopped" ? "denied" : "error";
       }
     }
-    if (this.message.model !== "mock") {
-      const model = await findModel(this.message.model ?? "");
-      this.message.usage = { input: this.input, output: this.output, costUsd: costUsd(model, this.input, this.output) };
-    } else {
-      this.message.usage = { input: this.input, output: this.output, costUsd: null };
-    }
+    const model = await findModel(this.message.model ?? "");
+    this.message.usage = { input: this.input, output: this.output, costUsd: costUsd(model, this.input, this.output) };
     await saveMessage(this.message);
     publish({ type: "message", message: this.message });
     this.resolveDone(this.message);

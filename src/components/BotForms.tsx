@@ -54,7 +54,7 @@ export function ColorPicker({ value, onChange }: { value: string; onChange: (c: 
 /** Create or edit a bot. In edit mode the save bar appears only once something changes. */
 export function BotForm({ bot, onDone }: { bot?: Bot; onDone?: (bot: Bot) => void }) {
   const { state, open, toast } = useApp();
-  const defaultModel = state.models[0]?.id ?? "mock";
+  const defaultModel = state.models[0]?.id ?? "huggingface:meta-llama/Llama-3.3-70B-Instruct";
   const [initial, setInitial] = useState<BotInput>(() => (bot ? { ...bot } : blankBot(defaultModel)));
   const [form, setForm] = useState<BotInput>(initial);
   const [saving, setSaving] = useState(false);
@@ -153,7 +153,9 @@ export function BotForm({ bot, onDone }: { bot?: Bot; onDone?: (bot: Bot) => voi
           <span className="mb-1.5 block text-[12.5px] font-medium text-mute">Model</span>
           <ModelPicker value={form.model} onChange={(id) => set("model", id)} />
           <span className="mt-1.5 block text-[12px] leading-snug text-faint">
-            {state.status?.mock ? "Mock mode: replies come from a scripted model until a model provider is configured." : "Hugging Face or Groq."}
+            {state.status && !state.status.keys.huggingFace && !state.status.keys.groq
+              ? "Configure HUGGINGFACE_API_KEY or GROQ_API_KEY to enable model replies."
+              : "Uses the configured Hugging Face or Groq model."}
           </span>
         </div>
 

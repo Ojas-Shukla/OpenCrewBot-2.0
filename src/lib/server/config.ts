@@ -29,12 +29,8 @@ export const keys = {
   composio: () => Boolean(process.env.COMPOSIO_API_KEY),
 };
 
-/** Without a configured provider, bots run on a scripted local model so the UI still works. */
-export const isMock = () => !keys.huggingFace() && !keys.groq();
-
 export function appStatus(): AppStatus {
   return {
-    mock: isMock(),
     keys: { huggingFace: keys.huggingFace(), groq: keys.groq(), tavily: keys.tavily(), jev: keys.jev(), browserbase: keys.browserbase(), composio: keys.composio() },
     dataDir: DATA_DIR,
   };

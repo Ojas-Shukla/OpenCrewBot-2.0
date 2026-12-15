@@ -15,6 +15,12 @@ function requireCount(name, actual, minimum) {
 const bootstrap = await request("/api/bootstrap");
 requireCount("configurable agents", bootstrap.bots.length, 8);
 requireCount("collaboration rooms", bootstrap.rooms.length, 4);
+const providers = [
+  bootstrap.status.keys.huggingFace && "Hugging Face",
+  bootstrap.status.keys.groq && "Groq",
+].filter(Boolean);
+if (!providers.length) throw new Error("Smoke test requires HUGGINGFACE_API_KEY or GROQ_API_KEY.");
+console.log(`PASS configured LLM provider${providers.length > 1 ? "s" : ""}: ${providers.join(", ")}`);
 
 const skills = await request("/api/skills");
 requireCount("reusable skills", skills.skills.length, 8);
@@ -28,8 +34,6 @@ const plan = await request("/api/chief-of-staff", {
   }),
 });
 requireCount("Chief of Staff tasks", plan.tasks.length, 3);
-
-console.log(`PASS mock mode: ${String(bootstrap.status.mock)}`);
 
 const smokeApproval = await request("/api/approvals", {
   method: "POST",

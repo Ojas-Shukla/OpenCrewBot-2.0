@@ -132,7 +132,6 @@ export interface ModelOption {
 }
 
 export interface AppStatus {
-  mock: boolean;
   keys: { huggingFace: boolean; groq: boolean; tavily: boolean; jev: boolean; browserbase: boolean; composio: boolean };
   dataDir: string;
 }

@@ -1,6 +1,5 @@
 // The model picker contains only providers configured by the user.
 import type { ModelOption } from "@/lib/shared/types";
-import { isMock } from "./config";
 
 export function defaultModel(): string {
   if (process.env.HUGGINGFACE_API_KEY) {
@@ -11,7 +10,7 @@ export function defaultModel(): string {
     const model = (process.env.GROQ_MODELS || "llama-3.3-70b-versatile").split(",")[0].trim();
     return `groq:${model}`;
   }
-  return "mock";
+  return "huggingface:meta-llama/Llama-3.3-70B-Instruct";
 }
 
 export const DEFAULT_MODEL = defaultModel();
@@ -71,19 +70,7 @@ export function configuredHuggingFaceModel(): string | null {
 /** The catalog contains models from configured Hugging Face and Groq providers. */
 export async function listModels(fresh = false): Promise<ModelOption[]> {
   void fresh;
-  const mockOption: ModelOption[] = isMock() ? [{
-    id: "mock",
-    label: "Scripted mock model",
-    provider: "local",
-    context: 0,
-    tools: true,
-    reasoning: false,
-    vision: false,
-    inputPerM: null,
-    outputPerM: null,
-    live: false,
-  }] : [];
-  const options = [...mockOption, ...huggingFaceOptions(), ...groqOptions()]
+  const options = [...huggingFaceOptions(), ...groqOptions()]
     .slice()
     .sort((a, b) => Number(b.tools) - Number(a.tools) || a.id.localeCompare(b.id));
   return options;
@@ -94,6 +81,9 @@ export async function findModel(id: string): Promise<ModelOption | undefined> {
 }
 
 export function resolveModelConfiguration(id: string): string | { id: `${string}/${string}`; url: string; apiKey: string } {
+  if (!process.env.HUGGINGFACE_API_KEY && !process.env.GROQ_API_KEY) {
+    throw new Error("Configure HUGGINGFACE_API_KEY or GROQ_API_KEY to use a language model.");
+  }
   if (id.startsWith("huggingface:")) {
     const apiKey = process.env.HUGGINGFACE_API_KEY;
     const modelId = id.slice("huggingface:".length);

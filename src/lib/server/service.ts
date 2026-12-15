@@ -59,7 +59,7 @@ async function seed() {
   const tools = { webSearch: true, memory: true, codeMode: false, browser: false, askUser: true };
   let existing = await store.listBots();
   for (const bot of existing) {
-    if (!bot.model.startsWith("huggingface:") && !bot.model.startsWith("groq:") && bot.model !== "mock") {
+    if (!bot.model.startsWith("huggingface:") && !bot.model.startsWith("groq:")) {
       await store.saveBot({ ...bot, model: DEFAULT_MODEL });
     }
   }

@@ -29,9 +29,9 @@
 | `pnpm exec tsc --noEmit` | Pass |
 | `pnpm lint` | Pass |
 | `pnpm build` | Pass |
-| Mock-mode production smoke test | Pass: 3 bots, 1 room, 8 skills, 4-task Chief of Staff plan |
-| Final mock-mode production smoke test | Pass: 8 bots, 4 rooms, 8 skills, 4-task Chief of Staff plan |
-| Repeatable `pnpm test:smoke` | Pass: 8 agents, 4 rooms, 8 skills, Chief of Staff plan |
+| Historical mock-mode production smoke test (before mock removal) | Pass: 3 bots, 1 room, 8 skills, 4-task Chief of Staff plan |
+| Historical final mock-mode production smoke test (before mock removal) | Pass: 8 bots, 4 rooms, 8 skills, 4-task Chief of Staff plan |
+| Historical repeatable `pnpm test:smoke` (before mock removal) | Pass: 8 agents, 4 rooms, 8 skills, Chief of Staff plan |
 
 ## Phase 0 modified files
 

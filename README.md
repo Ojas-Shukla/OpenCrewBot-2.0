@@ -15,7 +15,7 @@ Built with [Mastra](https://mastra.ai) and configurable Hugging Face/Groq models
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 [![Built by Studio1 team](https://img.shields.io/badge/built%20by-Studio1%20team-ff6b1a)](https://studio1hq.com)
 
-Run OpenCrewBot on your own machine. Configure Hugging Face or Groq for model calls. Tavily, Browserbase, Jev and Composio credentials enable their respective integrations. Without model credentials, the app uses mock mode so you can try the interface first.
+Run OpenCrewBot on your own machine. Configure Hugging Face Inference or Groq for model calls. Tavily, Browserbase, Jev and Composio credentials enable their respective integrations.
 
 </div>
 
@@ -136,7 +136,7 @@ OpenCrewBot doesn't build its own agent loop. Each bot gets a Mastra [`AgentCont
 
 ![Diagram](/public/image.png)
 
-All keys stay on the server. Without Hugging Face or Groq credentials, bots run on a scripted mock model that streams replies and exercises supported tools, so you can try the interface before configuring a provider.
+All keys stay on the server. Bot replies and model-backed workflows require at least one configured provider: Hugging Face Inference or Groq. Without either provider, the rest of the app can be explored, but model calls report a configuration error rather than returning scripted replies.
 
 ## Get started
 
@@ -177,7 +177,7 @@ pnpm db:migrate
 
 The migration script copies bots, rooms, messages, executions, approvals, memory records, workflows, skills and collaboration records. Markdown memory files remain in `OPENCREWBOT_DATA_DIR/workspaces`; PostgreSQL is used for the application database, while Mastra's model-side thread database remains local for this checkout.
 
-Add your keys to `.env`, then restart `pnpm dev`. Every key is optional:
+Add your keys to `.env`, then restart `pnpm dev`. Configure at least one of `HUGGINGFACE_API_KEY` or `GROQ_API_KEY` for model replies; the other keys are optional:
 
 | Variable | What it turns on |
 | --- | --- |
@@ -203,13 +203,6 @@ Add your keys to `.env`, then restart `pnpm dev`. Every key is optional:
 | `JEV_MODEL` | Jev model id (default `jev-latest`). |
 | `OPENCREWBOT_DATA_DIR` | Where data lives (default `./data`). |
 | `OPENCREWBOT_ALLOWED_HOSTS` | Extra host names the API answers to, comma-separated. Only for deliberate setups behind your own sign-in. |
-
-**No keys yet?** Try these in a bot's chat in mock mode:
-
-- `remember that I like short answers` calls the memory tool and writes to `MEMORY.md`.
-- `ask me something` shows a question card and resumes when you answer.
-- `open https://example.com` shows an approval card first, in a bot with the Browser tool on.
-- `search for an example topic` runs a real Tavily search once `TAVILY_API_KEY` is set.
 
 ### Scheduled workflow runner
 
@@ -252,11 +245,10 @@ It assumes one local owner and has no sign-in. To keep it that way, `pnpm dev` a
 | Workflows | Workflow templates, manual runs, UTC cron schedules, in-process scheduler and authenticated standalone scheduler worker |
 | Browser | Browserbase session per bot, embedded live view with takeover, release on reset |
 | Code mode | TypeScript calculations in a QuickJS sandbox with no filesystem, network or nested tool access |
-| Mock mode | A scripted model that exercises supported tools, approvals and streaming without model credentials |
 
 **Current limitations.** Semantic chat routing depends on planner model quality; if the decision is invalid or unavailable, requests are conservatively planned. Planner fallback uses the configured specialist roster rather than regenerating a plan. Agent generation needs a working model provider; skill definitions are seeded and selection is text-based. Peer review depends on model output and is not a deterministic fact-check. The scheduler worker must remain running, and the app is single-user with no sign-in; keep it on localhost unless you add authentication and deployment protections. Composio, Browserbase, Jev and other live integrations require credentials and separate live verification. The seven assignment business demonstrations have not all been documented as end-to-end acceptance tests.
 
-**Verification.** Run `pnpm exec tsc --noEmit`, `pnpm lint`, and `pnpm test:unit`. `pnpm test:smoke` requires the app to be running at `http://127.0.0.1:3000` (or set `OPENCREWBOT_TEST_URL`). Unit tests cover structured planner routing, task timeout isolation, room request classification, bounded room-run recovery, interrupted-task recovery, review parsing, cron parsing, retries, controlled access, skill matching, and cron-auth decision cases. The cron-auth test exercises policy logic, not the HTTP route itself. Mock tests do not prove external integrations work. In the current checkout, `pnpm build` compiles and generates routes, but Next.js stops the command afterward with a security-version warning; the dependency has not been upgraded.
+**Verification.** Run `pnpm exec tsc --noEmit`, `pnpm lint`, and `pnpm test:unit`. `pnpm test:smoke` requires the app to be running at `http://127.0.0.1:3000` (or set `OPENCREWBOT_TEST_URL`) and requires at least one configured LLM provider. Unit tests cover structured planner routing, task timeout isolation, room request classification, bounded room-run recovery, interrupted-task recovery, review parsing, cron parsing, retries, controlled access, skill matching, and cron-auth decision cases. The cron-auth test exercises policy logic, not the HTTP route itself. A smoke test exercises a configured provider but does not prove every external integration works. In the current checkout, `pnpm build` compiles and generates routes, but Next.js stops the command afterward with a security-version warning; the dependency has not been upgraded.
 
 ### Extending it
 
@@ -274,12 +266,11 @@ It assumes one local owner and has no sign-in. To keep it that way, `pnpm dev` a
 - `src/lib/server/rooms.ts` and `jev.ts`: room routing, catch-up context and hand-offs.
 - `src/lib/server/memory-files.ts`: `MEMORY.md` reads, writes, edits and redaction.
 - `src/lib/server/browserbase.ts`: creates, announces and releases each bot's Browserbase session.
-- `src/lib/server/mock-model.ts`: the scripted model used without a configured model provider.
 - `src/components/`: the chat interface. `src/lib/client/store.ts` folds server events into state.
 
 ## Contributing
 
-Issues and pull requests are welcome. Describe the workflow a change enables, run `pnpm exec tsc --noEmit` and `pnpm lint`, and say whether you tested it against live services or the mock model.
+Issues and pull requests are welcome. Describe the workflow a change enables, run `pnpm exec tsc --noEmit` and `pnpm lint`, and say whether you tested it against live services.
 
 ## License
 

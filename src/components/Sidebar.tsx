@@ -176,7 +176,8 @@ function SidebarFooter() {
   const { state, setPanel } = useApp();
   const status = state.status;
   const missing = status ? Object.values(status.keys).filter((on) => !on).length : 0;
-  const settingsHint = status?.mock ? "Settings · mock mode until a model provider is configured" : missing ? `Settings · ${missing} key${missing === 1 ? "" : "s"} not set` : "Settings";
+  const missingModelProvider = Boolean(status && !status.keys.huggingFace && !status.keys.groq);
+  const settingsHint = missingModelProvider ? "Settings · configure Hugging Face or Groq" : missing ? `Settings · ${missing} key${missing === 1 ? "" : "s"} not set` : "Settings";
   return (
     <div className="flex items-center gap-1 border-t border-line px-3 py-3">
       <button
@@ -194,8 +195,8 @@ function SidebarFooter() {
       </IconButton>
       <IconButton label={settingsHint} onClick={() => setPanel({ kind: "settings" })} className="relative">
         <Settings size={18} />
-        {status && (status.mock || missing > 0) && (
-          <span className={clsx("absolute top-1.5 right-1.5 h-2 w-2 rounded-full ring-2 ring-side", status.mock ? "bg-warn" : "bg-faint")} />
+        {status && (missingModelProvider || missing > 0) && (
+          <span className={clsx("absolute top-1.5 right-1.5 h-2 w-2 rounded-full ring-2 ring-side", missingModelProvider ? "bg-warn" : "bg-faint")} />
         )}
       </IconButton>
     </div>

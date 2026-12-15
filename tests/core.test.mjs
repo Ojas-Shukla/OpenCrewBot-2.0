@@ -1,8 +1,49 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { nextCronRun, validateCron } from "../src/lib/server/cron.ts";
+import { listModels, resolveModelConfiguration } from "../src/lib/server/models.ts";
 import { applyApprovalDecision, canScheduleRoomFollowUp, classifyRoomRequest, enqueueRoomTask, executionTaskConversationId, identifyRelevantSkills, isChallengeContent, MAX_ROOM_MEMBERS, MAX_ROOM_TURNS, mayAutoApprove, parseExecutionRoutingDecision, parseReviewFindings, readyTasks, redactSensitiveValue, recoverInterruptedRoomRun, recoverInterruptedTask, retryWithFallback, runTaskWithTimeout, toolPermissionCategory, upsertExecutionApproval, withinControlledAccessLimits } from "../src/lib/server/execution-policy.ts";
 import { decryptSecret, encryptSecret } from "../src/lib/server/secrets.ts";
+
+test("model catalog contains only configured Hugging Face and Groq models", async () => {
+  const names = [
+    "HUGGINGFACE_API_KEY", "HUGGINGFACE_BASE_URL", "HUGGINGFACE_MODELS", "HUGGINGFACE_PROVIDER_ID", "HUGGINGFACE_CHIEF_MODEL",
+    "GROQ_API_KEY", "GROQ_BASE_URL", "GROQ_MODELS", "GROQ_PROVIDER_ID",
+  ];
+  const original = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+  try {
+    for (const name of names) delete process.env[name];
+    assert.deepEqual(await listModels(), []);
+    assert.throws(
+      () => resolveModelConfiguration("huggingface:meta-llama/Llama-3.3-70B-Instruct"),
+      /Configure HUGGINGFACE_API_KEY or GROQ_API_KEY/,
+    );
+
+    process.env.HUGGINGFACE_API_KEY = "test-hf-key";
+    process.env.HUGGINGFACE_MODELS = "org/hf-model";
+    process.env.HUGGINGFACE_BASE_URL = "https://hf.example/v1";
+    process.env.GROQ_API_KEY = "test-groq-key";
+    process.env.GROQ_MODELS = "groq-model";
+    process.env.GROQ_BASE_URL = "https://groq.example/v1";
+
+    assert.deepEqual((await listModels()).map((model) => model.id).sort(), ["groq:groq-model", "huggingface:org/hf-model"]);
+    assert.deepEqual(resolveModelConfiguration("huggingface:org/hf-model"), {
+      id: "huggingface/org/hf-model",
+      url: "https://hf.example/v1",
+      apiKey: "test-hf-key",
+    });
+    assert.deepEqual(resolveModelConfiguration("groq:groq-model"), {
+      id: "groq/groq-model",
+      url: "https://groq.example/v1",
+      apiKey: "test-groq-key",
+    });
+  } finally {
+    for (const name of names) {
+      if (original[name] === undefined) delete process.env[name];
+      else process.env[name] = original[name];
+    }
+  }
+});
 
 test("cron parser computes the next UTC run and rejects invalid expressions", () => {
   const from = new Date("2026-11-21T17:13:30.000Z");
