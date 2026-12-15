@@ -7,7 +7,9 @@ export async function POST(request: Request) {
     const { slug } = await body<{ slug: string }>(request);
     if (!slug || !/^[a-z0-9_-]+$/i.test(slug)) throw new InputError("Pick an app to connect.");
     // Composio sends the person back here after they sign in; the app shows a toast and refreshes.
-    const callbackUrl = `${new URL(request.url).origin}/?connected=${encodeURIComponent(slug)}`;
-    return { redirectUrl: await connectApp(slug, callbackUrl) };
+    const appUrl = process.env.OPENCREWBOT_FRONTEND_URL?.trim() || new URL(request.url).origin;
+    const callbackUrl = new URL("/", appUrl);
+    callbackUrl.searchParams.set("connected", slug);
+    return { redirectUrl: await connectApp(slug, callbackUrl.toString()) };
   });
 }

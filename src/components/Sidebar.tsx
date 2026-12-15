@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { LayoutDashboard, MoreHorizontal, PanelLeft, Pin, Plug, Plus, Search, Settings, X } from "lucide-react";
+import { LayoutDashboard, LogOut, MoreHorizontal, PanelLeft, Pin, Plug, Plus, Search, Settings, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/client/api";
 import { timeLabel } from "@/lib/client/format";
@@ -173,7 +173,7 @@ function RowItem({ row }: { row: Row }) {
 
 /** Bottom bar: who powers the models, and the way to settings and keys. */
 function SidebarFooter() {
-  const { state, setPanel } = useApp();
+  const { state, setPanel, logout } = useApp();
   const status = state.status;
   const missing = status ? Object.values(status.keys).filter((on) => !on).length : 0;
   const missingModelProvider = Boolean(status && !status.keys.huggingFace && !status.keys.groq);
@@ -192,6 +192,9 @@ function SidebarFooter() {
       </IconButton>
       <IconButton label="Workforce operations" onClick={() => setPanel({ kind: "operations" })}>
         <LayoutDashboard size={18} />
+      </IconButton>
+      <IconButton label="Sign out" onClick={logout}>
+        <LogOut size={18} />
       </IconButton>
       <IconButton label={settingsHint} onClick={() => setPanel({ kind: "settings" })} className="relative">
         <Settings size={18} />

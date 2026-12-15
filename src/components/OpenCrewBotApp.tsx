@@ -1,8 +1,8 @@
 "use client";
 
 import clsx from "clsx";
-import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type Dispatch } from "react";
-import { api } from "@/lib/client/api";
+import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type Dispatch, type FormEvent } from "react";
+import { api, ApiError } from "@/lib/client/api";
 import { initialState, reducer, type Action, type AppState } from "@/lib/client/store";
 import type { ConversationId, ServerEvent } from "@/lib/shared/types";
 import { Sidebar } from "./Sidebar";
@@ -13,6 +13,7 @@ import { NewRoomDrawer } from "./RoomForms";
 import { SettingsPanel } from "./SettingsPanel";
 import { ConnectionsPanel } from "./ConnectionsPanel";
 import { OperationsPanel } from "./OperationsPanel";
+import { Button, inputClass } from "./ui";
 
 /** Modal sheets. Editing an existing bot or room happens in the inspector instead. */
 export type Panel = { kind: "new-bot" } | { kind: "new-room" } | { kind: "settings" } | { kind: "connections" } | { kind: "operations" } | null;
@@ -34,6 +35,7 @@ interface AppContext {
   setInspector: (next: InspectorState) => void;
   sidebarOpen: boolean;
   setSidebarOpen: (open: boolean) => void;
+  logout: () => void;
   toast: (message: string) => void;
 }
 
@@ -70,7 +72,16 @@ export function OpenCrewBotApp() {
   const [inspector, setInspectorState] = useState<InspectorState>({ open: false, tab: "details" });
   const [sidebarOpen, setSidebarState] = useState(true);
   const [toastText, setToastText] = useState<string | null>(null);
+  const [accessState, setAccessState] = useState<"checking" | "ready" | "login" | "error">("checking");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [loginError, setLoginError] = useState("");
+  const [loggingIn, setLoggingIn] = useState(false);
   const activeRef = useRef<ConversationId | null>(null);
+  useEffect(() => {
+    const requireSignIn = () => setAccessState("login");
+    window.addEventListener("opencrewbot:unauthorized", requireSignIn);
+    return () => window.removeEventListener("opencrewbot:unauthorized", requireSignIn);
+  }, []);
   useEffect(() => {
     activeRef.current = state.active;
   }, [state.active]);
@@ -97,10 +108,15 @@ export function OpenCrewBotApp() {
     window.setTimeout(() => setToastText((t) => (t === message ? null : t)), 4000);
   }, []);
 
-  const refresh = useCallback(async () => {
+  const loadBootstrap = useCallback(async () => {
     const data = await api.bootstrap();
     dispatch({ type: "bootstrap", ...data });
+    setAccessState("ready");
+    return data;
   }, []);
+  const refresh = useCallback(async () => {
+    await loadBootstrap();
+  }, [loadBootstrap]);
 
   const loadTranscript = useCallback(
     async (id: ConversationId) => {
@@ -130,19 +146,18 @@ export function OpenCrewBotApp() {
   // First load: data, then the conversation from the URL (or the first pinned bot on wide screens).
   useEffect(() => {
     (async () => {
-      // Back from a Composio sign-in: say so, let bots reload their app tools, tidy the URL.
-      const params = new URLSearchParams(window.location.search);
-      const connected = params.get("connected");
-      if (connected) {
-        const ok = params.get("status") !== "failed";
-        toast(ok ? `${connected.charAt(0).toUpperCase()}${connected.slice(1)} connected. Switch it on for a bot in its Details.` : `Connecting ${connected} didn't finish.`);
-        if (ok) void api.connectionsChanged().catch(() => {});
-        window.history.replaceState(null, "", window.location.pathname + window.location.hash);
-        setPanel({ kind: "connections" });
-      }
       try {
-        const data = await api.bootstrap();
-        dispatch({ type: "bootstrap", ...data });
+        const data = await loadBootstrap();
+        // Back from a Composio sign-in: say so, let bots reload their app tools, tidy the URL.
+        const params = new URLSearchParams(window.location.search);
+        const connected = params.get("connected");
+        if (connected) {
+          const ok = params.get("status") !== "failed";
+          toast(ok ? `${connected.charAt(0).toUpperCase()}${connected.slice(1)} connected. Switch it on for a bot in its Details.` : `Connecting ${connected} didn't finish.`);
+          if (ok) void api.connectionsChanged().catch(() => {});
+          window.history.replaceState(null, "", window.location.pathname + window.location.hash);
+          setPanel({ kind: "connections" });
+        }
         const fromHash = decodeURIComponent(window.location.hash.slice(1));
         const ids = new Set(data.conversations.map((c) => c.id));
         if (fromHash && ids.has(fromHash)) open(fromHash);
@@ -153,35 +168,86 @@ export function OpenCrewBotApp() {
           else if (room) open(`room:${room.id}`);
         }
       } catch (error) {
-        toast(error instanceof Error ? error.message : "Couldn't reach the server.");
+        if (error instanceof ApiError && error.status === 401) {
+          setAccessState("login");
+        } else {
+          setLoginError(error instanceof Error ? error.message : "Couldn't reach the backend.");
+          setAccessState("error");
+        }
       }
     })();
-  }, [open, toast]);
+  }, [loadBootstrap, open, toast]);
 
   // One live stream for everything. After a drop, resync what we may have missed.
   useEffect(() => {
+    if (accessState !== "ready") return;
+    let stopped = false;
     let dropped = false;
     let refetch: number | undefined;
-    const source = new EventSource("/api/events");
-    source.onopen = () => {
-      if (!dropped) return;
-      dropped = false;
-      void refresh();
-      if (activeRef.current) void loadTranscript(activeRef.current);
-    };
-    source.onerror = () => {
-      dropped = true;
-    };
-    source.onmessage = (e) => {
-      const event = JSON.parse(e.data) as ServerEvent;
-      dispatch({ type: "event", event });
-      if (event.type === "bots-changed" || event.type === "rooms-changed") {
-        window.clearTimeout(refetch);
-        refetch = window.setTimeout(() => void refresh(), 150);
+    let reconnect: number | undefined;
+    let controller: AbortController | undefined;
+    const connect = async () => {
+      controller = new AbortController();
+      try {
+        await api.streamEvents(
+          controller.signal,
+          (event: ServerEvent) => {
+            dispatch({ type: "event", event });
+            if (event.type === "bots-changed" || event.type === "rooms-changed") {
+              window.clearTimeout(refetch);
+              refetch = window.setTimeout(() => void refresh().catch(() => {}), 150);
+            }
+          },
+          () => {
+            if (dropped) {
+              void refresh().catch(() => {});
+              if (activeRef.current) void loadTranscript(activeRef.current);
+            }
+            dropped = false;
+          },
+        );
+        if (!stopped) dropped = true;
+      } catch (error) {
+        if (stopped) return;
+        if (error instanceof ApiError && error.status === 401) {
+          setAccessState("login");
+          return;
+        }
+        dropped = true;
       }
+      if (!stopped) reconnect = window.setTimeout(() => void connect(), 1000);
     };
-    return () => source.close();
-  }, [refresh, loadTranscript]);
+    void connect();
+    return () => {
+      stopped = true;
+      window.clearTimeout(refetch);
+      window.clearTimeout(reconnect);
+      controller?.abort();
+    };
+  }, [accessState, refresh, loadTranscript]);
+
+  const signIn = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setLoggingIn(true);
+    setLoginError("");
+    try {
+      await api.login(loginPassword);
+      await refresh();
+      setLoginPassword("");
+    } catch (error) {
+      setLoginError(error instanceof Error ? error.message : "Sign-in failed.");
+      setAccessState(error instanceof ApiError && error.status === 401 ? "login" : "error");
+    } finally {
+      setLoggingIn(false);
+    }
+  };
+
+  const logout = useCallback(() => {
+    api.logout();
+    setLoginPassword("");
+    setLoginError("");
+    setAccessState("login");
+  }, []);
 
   // Reading a conversation that gets new replies keeps it read on the server too.
   const activeUnreadMarker = state.active ? state.transcripts[state.active]?.length : 0;
@@ -190,10 +256,49 @@ export function OpenCrewBotApp() {
   }, [state.active, activeUnreadMarker]);
 
   const value = useMemo(
-    () => ({ state, dispatch, open, refresh, setPanel, inspector, setInspector, sidebarOpen, setSidebarOpen, toast }),
-    [state, open, refresh, inspector, setInspector, sidebarOpen, setSidebarOpen, toast],
+    () => ({ state, dispatch, open, refresh, setPanel, inspector, setInspector, sidebarOpen, setSidebarOpen, logout, toast }),
+    [state, open, refresh, inspector, setInspector, sidebarOpen, setSidebarOpen, logout, toast],
   );
   const showInspector = inspector.open && Boolean(state.active);
+
+  if (accessState !== "ready") {
+    return (
+      <main className="flex h-full min-h-screen items-center justify-center bg-app px-5">
+        <form onSubmit={(event) => void signIn(event)} className="w-full max-w-sm rounded-3xl bg-side p-6 shadow-pop ring-1 ring-line">
+          <h1 className="text-xl font-semibold text-ink">OpenCrewBot</h1>
+          <p className="mt-2 text-sm leading-relaxed text-mute">
+            {accessState === "checking" ? "Connecting to your backend…" :
+              accessState === "error" ? "Could not connect. Check the backend configuration and try again." :
+                "Enter your access password to continue."}
+          </p>
+          {accessState === "login" && (
+            <>
+              <label htmlFor="access-password" className="mt-5 block text-[13px] font-medium text-mute">Access password</label>
+              <input
+                autoComplete="current-password"
+                id="access-password"
+                type="password"
+                required
+                value={loginPassword}
+                onChange={(event) => setLoginPassword(event.target.value)}
+                className={`${inputClass} mt-1.5`}
+              />
+            </>
+          )}
+          {loginError && <p role="alert" className="mt-3 text-sm text-danger">{loginError}</p>}
+          {accessState === "login" ? (
+            <Button type="submit" variant="primary" disabled={loggingIn} className="mt-5 w-full">
+              {loggingIn ? "Signing in…" : "Sign in"}
+            </Button>
+          ) : accessState === "error" ? (
+            <Button type="button" onClick={() => void refresh().catch((error) => setLoginError(error instanceof Error ? error.message : "Couldn't reach the backend."))} className="mt-5 w-full">
+              Retry connection
+            </Button>
+          ) : null}
+        </form>
+      </main>
+    );
+  }
 
   return (
     <Ctx.Provider value={value}>

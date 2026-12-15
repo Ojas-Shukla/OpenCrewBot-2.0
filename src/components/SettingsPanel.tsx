@@ -34,8 +34,7 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
       <section>
         <h3 className="text-[12.5px] font-medium text-mute">API keys</h3>
         <p className="mt-1 text-[13px] leading-relaxed text-mute">
-          Keys live on the server in <code className="rounded-md bg-raised-2 px-1 font-mono text-[12px]">.env</code>, never in the browser. Add them,
-          then restart <code className="rounded-md bg-raised-2 px-1 font-mono text-[12px]">pnpm dev</code>.
+          Keys stay on the backend, never in the browser. Use <code className="rounded-md bg-raised-2 px-1 font-mono text-[12px]">.env</code> locally or the Render environment settings when deployed.
         </p>
         <ul className="mt-3 divide-y divide-line rounded-2xl bg-raised">
           <KeyRow

@@ -1,0 +1,57 @@
+services:
+  - type: web
+    name: opencrewbot-api
+    runtime: node
+    region: oregon
+    numInstances: 1
+    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm build
+    startCommand: pnpm exec next start -H 0.0.0.0
+    healthCheckPath: /api/health
+    disk:
+      name: opencrewbot-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: 22.13.0
+      - key: NODE_ENV
+        value: production
+      - key: OPENCREWBOT_DATA_DIR
+        value: /var/data
+      - key: DATABASE_URL
+        fromDatabase:
+          name: opencrewbot-db
+          property: connectionString
+      - key: OPENCREWBOT_ACCESS_PASSWORD
+        sync: false
+      - key: OPENCREWBOT_SESSION_SECRET
+        generateValue: true
+      - key: OPENCREWBOT_ALLOWED_ORIGINS
+        sync: false
+      - key: OPENCREWBOT_FRONTEND_URL
+        sync: false
+      - key: OPENCREWBOT_ENCRYPTION_KEY
+        generateValue: true
+      - key: HUGGINGFACE_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: TAVILY_API_KEY
+        sync: false
+      - key: BROWSERBASE_API_KEY
+        sync: false
+      - key: BROWSERBASE_PROJECT_ID
+        sync: false
+      - key: COMPOSIO_API_KEY
+        sync: false
+      - key: TYPESAFE_API_KEY
+        sync: false
+      - key: CRON_SECRET
+        generateValue: true
+
+databases:
+  - name: opencrewbot-db
+    databaseName: opencrewbot
+    user: opencrewbot
+    region: oregon
+    ipAllowList: []

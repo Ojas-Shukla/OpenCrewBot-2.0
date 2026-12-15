@@ -1,9 +1,36 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { accessConfigurationError, issueAccessToken, verifyAccessToken } from "../src/lib/server/access.ts";
 import { nextCronRun, validateCron } from "../src/lib/server/cron.ts";
 import { listModels, resolveModelConfiguration } from "../src/lib/server/models.ts";
 import { applyApprovalDecision, canScheduleRoomFollowUp, classifyRoomRequest, enqueueRoomTask, executionTaskConversationId, identifyRelevantSkills, isChallengeContent, MAX_ROOM_MEMBERS, MAX_ROOM_TURNS, mayAutoApprove, parseExecutionRoutingDecision, parseReviewFindings, readyTasks, redactSensitiveValue, recoverInterruptedRoomRun, recoverInterruptedTask, retryWithFallback, runTaskWithTimeout, toolPermissionCategory, upsertExecutionApproval, withinControlledAccessLimits } from "../src/lib/server/execution-policy.ts";
 import { decryptSecret, encryptSecret } from "../src/lib/server/secrets.ts";
+
+test("single-user access tokens require configured secrets and reject invalid tokens", () => {
+  const names = ["OPENCREWBOT_ACCESS_PASSWORD", "OPENCREWBOT_SESSION_SECRET"];
+  const original = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+  try {
+    delete process.env.OPENCREWBOT_ACCESS_PASSWORD;
+    delete process.env.OPENCREWBOT_SESSION_SECRET;
+    assert.match(accessConfigurationError() ?? "", /OPENCREWBOT_ACCESS_PASSWORD/);
+    assert.equal(verifyAccessToken(null), false);
+
+    process.env.OPENCREWBOT_ACCESS_PASSWORD = "a-long-test-password";
+    process.env.OPENCREWBOT_SESSION_SECRET = "test-session-secret-with-at-least-32-characters";
+    const token = issueAccessToken("a-long-test-password");
+    assert.ok(token);
+    assert.equal(verifyAccessToken(token), true);
+    assert.equal(issueAccessToken("wrong-password"), null);
+    assert.equal(verifyAccessToken(`${token.slice(0, -1)}x`), false);
+    process.env.OPENCREWBOT_ACCESS_PASSWORD = "another-long-test-password";
+    assert.equal(verifyAccessToken(token), false);
+  } finally {
+    for (const name of names) {
+      if (original[name] === undefined) delete process.env[name];
+      else process.env[name] = original[name];
+    }
+  }
+});
 
 test("model catalog contains only configured Hugging Face and Groq models", async () => {
   const names = [
